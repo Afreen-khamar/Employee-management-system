@@ -1,21 +1,21 @@
 import { appConfig } from '../config/appConfig';
-import type { Employee } from '../types';
 
 /**
- * Generates the next automatic employee code in `EMP-0001` format.
- * Scans existing employee codes and increments the highest numeric suffix.
+ * Generates the next automatic code in `PREFIX-0001` format (e.g., EMP-0001 or CLT-0001).
  */
-export function generateNextEmployeeCode(
-  employees: Pick<Employee, 'employeeCode'>[],
-  prefix = appConfig.employeeIdPrefix,
-  padding = appConfig.employeeIdPadding,
+export function generateNextCode(
+  existingCodes: string[],
+  prefix: string,
+  padding: number,
 ): string {
-  const escapedPrefix = prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const safePrefix = (prefix || 'ID').trim().toUpperCase();
+  const safePadding = Math.min(8, Math.max(2, padding || 4));
+  const escapedPrefix = safePrefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const pattern = new RegExp(`^${escapedPrefix}-(\\d+)$`, 'i');
 
   let maxNumber = 0;
-  for (const emp of employees) {
-    const match = emp.employeeCode.trim().match(pattern);
+  for (const code of existingCodes) {
+    const match = code.trim().match(pattern);
     if (match) {
       const value = Number.parseInt(match[1], 10);
       if (Number.isFinite(value) && value > maxNumber) {
@@ -24,13 +24,35 @@ export function generateNextEmployeeCode(
     }
   }
 
-  const nextNumber = maxNumber + 1;
-  return `${prefix.toUpperCase()}-${String(nextNumber).padStart(padding, '0')}`;
+  return `${safePrefix}-${String(maxNumber + 1).padStart(safePadding, '0')}`;
+}
+
+export function generateNextEmployeeCode(
+  employees: { employeeCode: string }[],
+  prefix: string = appConfig.employeeIdPrefix,
+  padding: number = appConfig.employeeIdPadding,
+): string {
+  return generateNextCode(
+    employees.map((e) => e.employeeCode),
+    prefix,
+    padding,
+  );
+}
+
+export function generateNextClientCode(
+  clients: { clientCode: string }[],
+  prefix: string = appConfig.clientIdPrefix,
+  padding: number = appConfig.clientIdPadding,
+): string {
+  return generateNextCode(
+    clients.map((c) => c.clientCode),
+    prefix,
+    padding,
+  );
 }
 
 /**
  * Generates a unique in-memory ID for preview records.
- * The backend SQLite database will assign authoritative IDs once connected.
  */
 export function generateLocalId(prefix: string): string {
   const stamp = Date.now().toString(36);

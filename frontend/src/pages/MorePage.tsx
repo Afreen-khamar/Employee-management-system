@@ -1,6 +1,5 @@
 import {
-  BarChart3,
-  Bell,
+  CalendarCheck,
   ChevronRight,
   HandCoins,
   LogOut,
@@ -11,43 +10,36 @@ import { Link, useNavigate } from 'react-router-dom';
 import { appConfig } from '../config/appConfig';
 import { usePreviewStore } from '../context/PreviewStoreContext';
 import { PreviewModeNotice } from '../components/ui/EmptyState';
-import { StatusBadge } from '../components/ui/StatusBadge';
 
 const MORE_LINKS = [
   {
+    to: '/attendance',
+    label: 'Attendance',
+    description: 'Mark daily, monthly & employee-wise attendance',
+    icon: CalendarCheck,
+  },
+  {
     to: '/advances',
-    label: 'Salary advances',
-    description: 'Issue advances and record repayments',
+    label: 'Advances',
+    description: 'Manage 15% default advances (Paid / Not Paid)',
     icon: HandCoins,
   },
   {
     to: '/payroll',
-    label: 'Payroll history',
-    description: 'Past payouts, receipts, and CSV exports',
+    label: 'Payroll History',
+    description: 'Past payroll records and printable A4 payslips',
     icon: ReceiptText,
   },
   {
-    to: '/reports',
-    label: 'Reports',
-    description: 'Attendance, payroll, and headcount summaries',
-    icon: BarChart3,
-  },
-  {
-    to: '/notifications',
-    label: 'Notifications',
-    description: 'Reminders and preview activity updates',
-    icon: Bell,
-  },
-  {
     to: '/settings',
-    label: 'Settings & backup',
-    description: 'Workspace defaults, password, and local backups',
+    label: 'Settings',
+    description: 'Company profile, logo, currency & ID format',
     icon: Settings,
   },
 ];
 
 export function MorePage() {
-  const { unreadCount, signOut, settings } = usePreviewStore();
+  const { signOut, settings } = usePreviewStore();
   const navigate = useNavigate();
 
   const handleSignOut = () => {
@@ -62,7 +54,7 @@ export function MorePage() {
           More
         </h1>
         <p className="mt-1 text-sm text-ink-secondary">
-          {settings.ownerDisplayName} · {settings.ownerEmail}
+          {settings.appDisplayName} · {settings.ownerDisplayName}
         </p>
       </div>
 
@@ -71,7 +63,6 @@ export function MorePage() {
       <div className="space-y-3">
         {MORE_LINKS.map((item) => {
           const Icon = item.icon;
-          const isNotifications = item.to === '/notifications';
           return (
             <Link
               key={item.to}
@@ -91,12 +82,7 @@ export function MorePage() {
                   </p>
                 </div>
               </div>
-              <div className="flex shrink-0 items-center gap-2">
-                {isNotifications && unreadCount > 0 && (
-                  <StatusBadge label={`${unreadCount} unread`} tone="warning" />
-                )}
-                <ChevronRight className="h-4 w-4 text-ink-muted" />
-              </div>
+              <ChevronRight className="h-4 w-4 shrink-0 text-ink-muted" />
             </Link>
           );
         })}

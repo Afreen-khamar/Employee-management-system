@@ -1,48 +1,49 @@
-import React, { createContext, useCallback, useContext, useMemo, useState } from 'react';
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+} from 'react';
 import { appConfig } from '../config/appConfig';
 import {
   DEFAULT_WORKSPACE_SETTINGS,
   PREVIEW_ADVANCES,
+  PREVIEW_ASSIGNMENTS,
   PREVIEW_ATTENDANCE,
+  PREVIEW_CLIENTS,
   PREVIEW_EMPLOYEES,
   PREVIEW_NOTIFICATIONS,
-  PREVIEW_PAYMENTS,
+  PREVIEW_PAYROLL,
 } from '../data/previewData';
 import type {
-  AdvanceTransaction,
+  AdvancePaymentStatus,
+  AdvanceRecord,
   AppNotification,
   AttendanceRecord,
   AttendanceStatus,
   AuthSession,
+  Client,
+  ClientFormInput,
   Employee,
   EmployeeFormInput,
   PaymentMethod,
-  SalaryPayment,
+  PayrollRecord,
+  SalaryDeductions,
+  StaffAssignment,
   WorkspaceSettings,
 } from '../types';
 import { formatCurrency } from '../utils/format';
-import { generateLocalId, generateNextEmployeeCode } from '../utils/idGenerator';
-
-interface RecordPaymentInput {
-  employeeId: string;
-  cycleMonth: string;
-  amount: number;
-  advanceDeduction: number;
-  paymentDate: string;
-  method: PaymentMethod;
-  reference?: string;
-  note?: string;
-}
-
-interface RecordAdvanceInput {
-  employeeId: string;
-  type: 'advance' | 'repayment';
-  amount: number;
-  date: string;
-  method: PaymentMethod;
-  reason?: string;
-  reference?: string;
-}
+import {
+  generateLocalId,
+  generateNextClientCode,
+  generateNextEmployeeCode,
+} from '../utils/idGenerator';
+import {
+  computeNetSalary,
+  derivePayrollStatus,
+} from '../utils/salaryCycle';
 
 interface MarkAttendanceItem {
   employeeId: string;
@@ -53,15 +54,38 @@ interface MarkAttendanceItem {
   note?: string;
 }
 
+interface SaveAdvanceInput {
+  employeeId: string;
+  salaryMonth: string;
+  defaultAmount: number;
+  amount: number;
+  paymentDate?: string;
+  status: AdvancePaymentStatus;
+  notes?: string;
+}
+
+interface SavePayrollInput {
+  employeeId: string;
+  salaryMonth: string;
+  baseSalary: number;
+  deductions: SalaryDeductions;
+  deductedAdvanceIds: string[];
+  advancePaymentDate?: string;
+  amountPaid: number;
+  paymentDate?: string;
+  paymentMethod?: PaymentMethod;
+  reference?: string;
+  note?: string;
+}
+
 interface PreviewStoreContextValue {
-  /** Always true while running without Node.js + Express + SQLite backend */
   isPreviewMode: boolean;
-  /** Fixed reference date aligned with workspace sample data */
   referenceDate: string;
   session: AuthSession;
   signInPreview: (email: string) => void;
   signOut: () => void;
 
+  // Employees
   employees: Employee[];
   nextEmployeeCode: string;
   addEmployee: (input: EmployeeFormInput) => Employee;
@@ -69,39 +93,64 @@ interface PreviewStoreContextValue {
   deleteEmployee: (id: string) => void;
   getEmployeeById: (id: string) => Employee | undefined;
 
+  // Clients & append-only staff assignments
+  clients: Client[];
+  nextClientCode: string;
+  addClient: (input: ClientFormInput) => Client;
+  updateClient: (id: string, input: ClientFormInput) => void;
+  completeClient: (id: string, completionDate: string) => void;
+  getClientById: (id: string) => Client | undefined;
+
+  assignments: StaffAssignment[];
+  assignEmployeesToClient: (
+    clientId: string,
+    employeeIds: string[],
+    startDate: string,
+    roleNote?: string,
+  ) => void;
+  replaceStaffAssignment: (
+    assignmentId: string,
+    replacementEmployeeId: string,
+    replacedDate: string,
+    reason?: string,
+  ) => void;
+  removeStaffAssignment: (assignmentId: string, endDate: string, reason?: string) => void;
+
+  // Attendance
   attendance: AttendanceRecord[];
   saveAttendanceBatch: (items: MarkAttendanceItem[]) => void;
 
-  payments: SalaryPayment[];
-  recordSalaryPayment: (input: RecordPaymentInput) => SalaryPayment;
+  // Advances (no repayment, no balance)
+  advances: AdvanceRecord[];
+  addAdvance: (input: SaveAdvanceInput) => AdvanceRecord;
+  updateAdvance: (id: string, input: Partial<SaveAdvanceInput>) => void;
+  deleteAdvance: (id: string) => void;
 
-  advances: AdvanceTransaction[];
-  recordAdvanceTransaction: (input: RecordAdvanceInput) => AdvanceTransaction;
+  // Payroll & Payslips
+  payrollRecords: PayrollRecord[];
+  savePayrollRecord: (input: SavePayrollInput) => PayrollRecord;
 
+  // Notifications
   notifications: AppNotification[];
   unreadCount: number;
   markNotificationRead: (id: string) => void;
   markAllNotificationsRead: () => void;
 
+  // Settings & backup
   settings: WorkspaceSettings;
   updateSettings: (partial: Partial<WorkspaceSettings>) => void;
+  exportBackupSnapshot: () => string;
 
+  // Toast
   toastMessage: string | null;
   showToast: (message: string) => void;
   dismissToast: () => void;
-
-  exportBackupSnapshot: () => string;
 }
 
 const PreviewStoreContext = createContext<PreviewStoreContextValue | null>(null);
 
-const DEFAULT_REFERENCE_DATE = '2026-12-28';
+const DEFAULT_REFERENCE_DATE = '2026-12-29';
 
-/**
- * In-memory preview store.
- * Keeps forms, CRUD flows, filters, and reports interactive during frontend testing
- * without writing misleading data to localStorage or pretending to save to SQLite.
- */
 export function PreviewStoreProvider({ children }: { children: React.ReactNode }) {
   const [session, setSession] = useState<AuthSession>({
     authenticated: false,
@@ -109,12 +158,18 @@ export function PreviewStoreProvider({ children }: { children: React.ReactNode }
     ownerEmail: appConfig.ownerEmailPlaceholder,
   });
   const [employees, setEmployees] = useState<Employee[]>(PREVIEW_EMPLOYEES);
+  const [clients, setClients] = useState<Client[]>(PREVIEW_CLIENTS);
+  const [assignments, setAssignments] = useState<StaffAssignment[]>(PREVIEW_ASSIGNMENTS);
   const [attendance, setAttendance] = useState<AttendanceRecord[]>(PREVIEW_ATTENDANCE);
-  const [payments, setPayments] = useState<SalaryPayment[]>(PREVIEW_PAYMENTS);
-  const [advances, setAdvances] = useState<AdvanceTransaction[]>(PREVIEW_ADVANCES);
+  const [advances, setAdvances] = useState<AdvanceRecord[]>(PREVIEW_ADVANCES);
+  const [payrollRecords, setPayrollRecords] = useState<PayrollRecord[]>(PREVIEW_PAYROLL);
   const [notifications, setNotifications] = useState<AppNotification[]>(PREVIEW_NOTIFICATIONS);
   const [settings, setSettings] = useState<WorkspaceSettings>(DEFAULT_WORKSPACE_SETTINGS);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    document.title = settings.appDisplayName || appConfig.appName;
+  }, [settings.appDisplayName]);
 
   const showToast = useCallback((message: string) => {
     setToastMessage(message);
@@ -125,14 +180,18 @@ export function PreviewStoreProvider({ children }: { children: React.ReactNode }
 
   const dismissToast = useCallback(() => setToastMessage(null), []);
 
-  const signInPreview = useCallback((email: string) => {
-    setSession({
-      authenticated: true,
-      ownerName: settings.ownerDisplayName || appConfig.ownerDisplayName,
-      ownerEmail: email.trim() || settings.ownerEmail || appConfig.ownerEmailPlaceholder,
-      signedInAt: new Date().toISOString(),
-    });
-  }, [settings.ownerDisplayName, settings.ownerEmail]);
+  const signInPreview = useCallback(
+    (email: string) => {
+      setSession({
+        authenticated: true,
+        ownerName: settings.ownerDisplayName || appConfig.ownerDisplayName,
+        ownerEmail:
+          email.trim() || settings.ownerEmail || appConfig.ownerEmailPlaceholder,
+        signedInAt: new Date().toISOString(),
+      });
+    },
+    [settings.ownerDisplayName, settings.ownerEmail],
+  );
 
   const signOut = useCallback(() => {
     setSession((prev) => ({
@@ -143,8 +202,23 @@ export function PreviewStoreProvider({ children }: { children: React.ReactNode }
   }, []);
 
   const nextEmployeeCode = useMemo(
-    () => generateNextEmployeeCode(employees),
-    [employees],
+    () =>
+      generateNextEmployeeCode(
+        employees,
+        settings.employeeIdPrefix,
+        settings.employeeIdPadding,
+      ),
+    [employees, settings.employeeIdPadding, settings.employeeIdPrefix],
+  );
+
+  const nextClientCode = useMemo(
+    () =>
+      generateNextClientCode(
+        clients,
+        settings.clientIdPrefix,
+        settings.clientIdPadding,
+      ),
+    [clients, settings.clientIdPadding, settings.clientIdPrefix],
   );
 
   const pushNotification = useCallback(
@@ -160,27 +234,38 @@ export function PreviewStoreProvider({ children }: { children: React.ReactNode }
     [],
   );
 
+  // ---------------- Employees ----------------
   const addEmployee = useCallback(
     (input: EmployeeFormInput): Employee => {
       const now = new Date().toISOString();
       const created: Employee = {
         ...input,
         id: generateLocalId('emp'),
-        employeeCode: generateNextEmployeeCode(employees),
+        employeeCode: generateNextEmployeeCode(
+          employees,
+          settings.employeeIdPrefix,
+          settings.employeeIdPadding,
+        ),
         createdAt: now,
         updatedAt: now,
       };
       setEmployees((prev) => [created, ...prev]);
       pushNotification({
         category: 'employee',
-        title: 'Employee added (preview)',
+        title: 'Employee added',
         description: `${created.fullName} (${created.employeeCode})`,
         targetPath: `/employees/${created.id}`,
       });
-      showToast(`Preview updated: ${created.employeeCode} added (not saved to database)`);
+      showToast(`Employee ${created.employeeCode} added (preview session)`);
       return created;
     },
-    [employees, pushNotification, showToast],
+    [
+      employees,
+      pushNotification,
+      settings.employeeIdPadding,
+      settings.employeeIdPrefix,
+      showToast,
+    ],
   );
 
   const updateEmployee = useCallback(
@@ -191,7 +276,7 @@ export function PreviewStoreProvider({ children }: { children: React.ReactNode }
           emp.id === id ? { ...emp, ...input, updatedAt: now } : emp,
         ),
       );
-      showToast('Preview updated: employee details modified (not saved to database)');
+      showToast('Employee record updated (preview session)');
     },
     [showToast],
   );
@@ -203,8 +288,8 @@ export function PreviewStoreProvider({ children }: { children: React.ReactNode }
       setAttendance((prev) => prev.filter((a) => a.employeeId !== id));
       showToast(
         target
-          ? `Preview updated: ${target.employeeCode} removed (not saved to database)`
-          : 'Preview updated: employee removed',
+          ? `Employee ${target.employeeCode} removed (preview session)`
+          : 'Employee removed (preview session)',
       );
     },
     [employees, showToast],
@@ -215,6 +300,196 @@ export function PreviewStoreProvider({ children }: { children: React.ReactNode }
     [employees],
   );
 
+  // ---------------- Clients & Assignments ----------------
+  const addClient = useCallback(
+    (input: ClientFormInput): Client => {
+      const now = new Date().toISOString();
+      const created: Client = {
+        ...input,
+        id: generateLocalId('clt'),
+        clientCode: generateNextClientCode(
+          clients,
+          settings.clientIdPrefix,
+          settings.clientIdPadding,
+        ),
+        status: 'active',
+        createdAt: now,
+        updatedAt: now,
+      };
+      setClients((prev) => [created, ...prev]);
+      pushNotification({
+        category: 'client',
+        title: 'Client added',
+        description: `${created.fullName} (${created.clientCode})`,
+        targetPath: `/clients/${created.id}`,
+      });
+      showToast(`Client ${created.clientCode} added (preview session)`);
+      return created;
+    },
+    [
+      clients,
+      pushNotification,
+      settings.clientIdPadding,
+      settings.clientIdPrefix,
+      showToast,
+    ],
+  );
+
+  const updateClient = useCallback(
+    (id: string, input: ClientFormInput) => {
+      const now = new Date().toISOString();
+      setClients((prev) =>
+        prev.map((c) =>
+          c.id === id ? { ...c, ...input, updatedAt: now } : c,
+        ),
+      );
+      showToast('Client details updated (preview session)');
+    },
+    [showToast],
+  );
+
+  const completeClient = useCallback(
+    (id: string, completionDate: string) => {
+      const now = new Date().toISOString();
+      const target = clients.find((c) => c.id === id);
+      setClients((prev) =>
+        prev.map((c) =>
+          c.id === id
+            ? { ...c, status: 'completed', completionDate, updatedAt: now }
+            : c,
+        ),
+      );
+      // Mark active assignments as completed while preserving all history
+      setAssignments((prev) =>
+        prev.map((asg) =>
+          asg.clientId === id && asg.status === 'active'
+            ? { ...asg, status: 'completed', endDate: completionDate }
+            : asg,
+        ),
+      );
+      if (target) {
+        pushNotification({
+          category: 'client',
+          title: 'Client service completed',
+          description: `${target.fullName} (${target.clientCode})`,
+          targetPath: `/clients/${id}`,
+        });
+      }
+      showToast('Client marked as completed. History preserved.');
+    },
+    [clients, pushNotification, showToast],
+  );
+
+  const getClientById = useCallback(
+    (id: string) => clients.find((c) => c.id === id),
+    [clients],
+  );
+
+  const assignEmployeesToClient = useCallback(
+    (
+      clientId: string,
+      employeeIds: string[],
+      startDate: string,
+      roleNote?: string,
+    ) => {
+      const now = new Date().toISOString();
+      const newRecords: StaffAssignment[] = employeeIds.map((empId) => ({
+        id: generateLocalId('asg'),
+        clientId,
+        employeeId: empId,
+        roleNote: roleNote?.trim() || undefined,
+        startDate,
+        status: 'active',
+        createdAt: now,
+      }));
+      setAssignments((prev) => [...newRecords, ...prev]);
+
+      const client = clients.find((c) => c.id === clientId);
+      pushNotification({
+        category: 'assignment',
+        title: `${newRecords.length} staff assigned`,
+        description: `${client?.fullName ?? 'Client'} (${client?.clientCode ?? ''})`,
+        targetPath: `/clients/${clientId}`,
+      });
+      showToast(
+        `${newRecords.length} ${newRecords.length === 1 ? 'employee' : 'employees'} assigned`,
+      );
+    },
+    [clients, pushNotification, showToast],
+  );
+
+  const replaceStaffAssignment = useCallback(
+    (
+      assignmentId: string,
+      replacementEmployeeId: string,
+      replacedDate: string,
+      reason?: string,
+    ) => {
+      const existing = assignments.find((a) => a.id === assignmentId);
+      if (!existing) return;
+      const now = new Date().toISOString();
+
+      // NEVER overwrite or delete the old record: mark it 'replaced' and append a new active record
+      const newAssignment: StaffAssignment = {
+        id: generateLocalId('asg'),
+        clientId: existing.clientId,
+        employeeId: replacementEmployeeId,
+        roleNote: existing.roleNote,
+        startDate: replacedDate,
+        status: 'active',
+        createdAt: now,
+      };
+
+      setAssignments((prev) => [
+        newAssignment,
+        ...prev.map((a) =>
+          a.id === assignmentId
+            ? {
+                ...a,
+                status: 'replaced' as const,
+                endDate: replacedDate,
+                replacedByEmployeeId: replacementEmployeeId,
+                replacedDate,
+                replacementReason: reason?.trim() || undefined,
+              }
+            : a,
+        ),
+      ]);
+
+      const client = clients.find((c) => c.id === existing.clientId);
+      const oldEmp = employees.find((e) => e.id === existing.employeeId);
+      const newEmp = employees.find((e) => e.id === replacementEmployeeId);
+      pushNotification({
+        category: 'assignment',
+        title: 'Staff replacement recorded',
+        description: `${client?.fullName ?? 'Client'} · ${newEmp?.fullName ?? 'New staff'} replaced ${oldEmp?.fullName ?? 'staff'}`,
+        targetPath: `/clients/${existing.clientId}`,
+      });
+      showToast('Staff replaced. Previous assignment preserved in history.');
+    },
+    [assignments, clients, employees, pushNotification, showToast],
+  );
+
+  const removeStaffAssignment = useCallback(
+    (assignmentId: string, endDate: string, reason?: string) => {
+      setAssignments((prev) =>
+        prev.map((a) =>
+          a.id === assignmentId
+            ? {
+                ...a,
+                status: 'removed' as const,
+                endDate,
+                replacementReason: reason?.trim() || undefined,
+              }
+            : a,
+        ),
+      );
+      showToast('Staff removed from active duty. Record kept in history.');
+    },
+    [showToast],
+  );
+
+  // ---------------- Attendance ----------------
   const saveAttendanceBatch = useCallback(
     (items: MarkAttendanceItem[]) => {
       const now = new Date().toISOString();
@@ -228,8 +503,14 @@ export function PreviewStoreProvider({ children }: { children: React.ReactNode }
             next[idx] = {
               ...next[idx],
               status: item.status,
-              checkIn: item.status === 'present' ? item.checkIn : undefined,
-              checkOut: item.status === 'present' ? item.checkOut : undefined,
+              checkIn:
+                item.status === 'present' || item.status === 'half_day'
+                  ? item.checkIn
+                  : undefined,
+              checkOut:
+                item.status === 'present' || item.status === 'half_day'
+                  ? item.checkOut
+                  : undefined,
               note: item.note,
               recordedAt: now,
             };
@@ -239,8 +520,14 @@ export function PreviewStoreProvider({ children }: { children: React.ReactNode }
               employeeId: item.employeeId,
               date: item.date,
               status: item.status,
-              checkIn: item.status === 'present' ? item.checkIn : undefined,
-              checkOut: item.status === 'present' ? item.checkOut : undefined,
+              checkIn:
+                item.status === 'present' || item.status === 'half_day'
+                  ? item.checkIn
+                  : undefined,
+              checkOut:
+                item.status === 'present' || item.status === 'half_day'
+                  ? item.checkOut
+                  : undefined,
               note: item.note,
               recordedAt: now,
             });
@@ -249,94 +536,146 @@ export function PreviewStoreProvider({ children }: { children: React.ReactNode }
         return next;
       });
       showToast(
-        `Preview updated: ${items.length} attendance ${items.length === 1 ? 'record' : 'records'} updated (not saved to database)`,
+        `${items.length} attendance ${items.length === 1 ? 'record' : 'records'} saved (preview)`,
       );
     },
     [showToast],
   );
 
-  const recordSalaryPayment = useCallback(
-    (input: RecordPaymentInput): SalaryPayment => {
+  // ---------------- Advances (no repayment, no balance) ----------------
+  const addAdvance = useCallback(
+    (input: SaveAdvanceInput): AdvanceRecord => {
       const now = new Date().toISOString();
-      const netPaid = Math.max(0, input.amount - input.advanceDeduction);
-      const created: SalaryPayment = {
-        id: generateLocalId('pay'),
-        employeeId: input.employeeId,
-        cycleMonth: input.cycleMonth,
-        amount: input.amount,
-        advanceDeduction: input.advanceDeduction,
-        netPaid,
-        paymentDate: input.paymentDate,
-        method: input.method,
-        reference: input.reference?.trim() || `PAY-${Date.now().toString().slice(-6)}`,
-        note: input.note?.trim(),
-        createdAt: now,
-      };
-      setPayments((prev) => [created, ...prev]);
-
-      if (input.advanceDeduction > 0) {
-        const repayment: AdvanceTransaction = {
-          id: generateLocalId('adv'),
-          employeeId: input.employeeId,
-          type: 'repayment',
-          amount: input.advanceDeduction,
-          date: input.paymentDate,
-          method: input.method,
-          reason: `Deducted from ${input.cycleMonth} salary`,
-          reference: created.reference,
-          createdAt: now,
-        };
-        setAdvances((prev) => [repayment, ...prev]);
-      }
-
-      const emp = employees.find((e) => e.id === input.employeeId);
-      pushNotification({
-        category: 'salary',
-        title: 'Salary payment recorded (preview)',
-        description: `${emp?.fullName ?? 'Employee'} · ${formatCurrency(created.amount)}`,
-        targetPath: '/payroll',
-      });
-      showToast('Preview updated: salary payment recorded (not saved to database)');
-      return created;
-    },
-    [employees, pushNotification, showToast],
-  );
-
-  const recordAdvanceTransaction = useCallback(
-    (input: RecordAdvanceInput): AdvanceTransaction => {
-      const now = new Date().toISOString();
-      const created: AdvanceTransaction = {
+      const created: AdvanceRecord = {
+        ...input,
         id: generateLocalId('adv'),
-        employeeId: input.employeeId,
-        type: input.type,
-        amount: input.amount,
-        date: input.date,
-        method: input.method,
-        reason: input.reason?.trim(),
-        reference:
-          input.reference?.trim() ||
-          `${input.type === 'advance' ? 'ADV' : 'REP'}-${Date.now().toString().slice(-6)}`,
+        paymentDate: input.status === 'paid' ? input.paymentDate : undefined,
+        notes: input.notes?.trim() || undefined,
         createdAt: now,
+        updatedAt: now,
       };
       setAdvances((prev) => [created, ...prev]);
+
       const emp = employees.find((e) => e.id === input.employeeId);
       pushNotification({
         category: 'advance',
         title:
-          input.type === 'advance'
-            ? 'Salary advance recorded (preview)'
-            : 'Advance repayment recorded (preview)',
-        description: `${emp?.fullName ?? 'Employee'} · ${formatCurrency(created.amount)}`,
+          created.status === 'paid'
+            ? 'Advance paid'
+            : 'Advance recorded (Not Paid)',
+        description: `${emp?.fullName ?? 'Employee'} · ${formatCurrency(created.amount)} (${created.salaryMonth})`,
         targetPath: '/advances',
       });
-      showToast(
-        `Preview updated: ${input.type} recorded (not saved to database)`,
-      );
+      showToast('Advance record added (preview session)');
       return created;
     },
     [employees, pushNotification, showToast],
   );
 
+  const updateAdvance = useCallback(
+    (id: string, input: Partial<SaveAdvanceInput>) => {
+      const now = new Date().toISOString();
+      setAdvances((prev) =>
+        prev.map((adv) => {
+          if (adv.id !== id) return adv;
+          const nextStatus = input.status ?? adv.status;
+          return {
+            ...adv,
+            ...input,
+            status: nextStatus,
+            paymentDate:
+              nextStatus === 'paid'
+                ? input.paymentDate ?? adv.paymentDate
+                : undefined,
+            updatedAt: now,
+          };
+        }),
+      );
+      showToast('Advance record updated (preview session)');
+    },
+    [showToast],
+  );
+
+  const deleteAdvance = useCallback(
+    (id: string) => {
+      setAdvances((prev) => prev.filter((a) => a.id !== id));
+      showToast('Advance record removed (preview session)');
+    },
+    [showToast],
+  );
+
+  // ---------------- Payroll & Payslips ----------------
+  const savePayrollRecord = useCallback(
+    (input: SavePayrollInput): PayrollRecord => {
+      const now = new Date().toISOString();
+      const { totalDeductions, netPayable } = computeNetSalary(
+        input.baseSalary,
+        input.deductions,
+      );
+      const safePaid = Math.max(0, Math.round(input.amountPaid));
+      const remainingBalance = Math.max(0, netPayable - safePaid);
+      const status = derivePayrollStatus(netPayable, safePaid);
+
+      const existingIdx = payrollRecords.findIndex(
+        (r) =>
+          r.employeeId === input.employeeId &&
+          r.salaryMonth === input.salaryMonth,
+      );
+
+      const record: PayrollRecord = {
+        id:
+          existingIdx >= 0
+            ? payrollRecords[existingIdx].id
+            : generateLocalId('pay'),
+        employeeId: input.employeeId,
+        salaryMonth: input.salaryMonth,
+        baseSalary: Math.round(input.baseSalary),
+        deductions: {
+          advance: input.deductions.advance,
+          food: input.deductions.food,
+          accommodation: input.deductions.accommodation,
+          transport: input.deductions.transport,
+          penalty: input.deductions.penalty,
+          leave: input.deductions.leave,
+        },
+        deductedAdvanceIds: input.deductedAdvanceIds,
+        advancePaymentDate: input.advancePaymentDate,
+        totalDeductions,
+        netPayable,
+        amountPaid: safePaid,
+        remainingBalance,
+        paymentDate: safePaid > 0 ? input.paymentDate : undefined,
+        paymentMethod: safePaid > 0 ? input.paymentMethod : undefined,
+        reference: input.reference?.trim() || undefined,
+        note: input.note?.trim() || undefined,
+        status,
+        updatedAt: now,
+      };
+
+      setPayrollRecords((prev) => {
+        const idx = prev.findIndex((r) => r.id === record.id);
+        if (idx >= 0) {
+          const copy = [...prev];
+          copy[idx] = record;
+          return copy;
+        }
+        return [record, ...prev];
+      });
+
+      const emp = employees.find((e) => e.id === input.employeeId);
+      pushNotification({
+        category: 'salary',
+        title: `Payroll saved (${status.replace('_', ' ')})`,
+        description: `${emp?.fullName ?? 'Employee'} · ${input.salaryMonth} · Net ${formatCurrency(record.netPayable)}`,
+        targetPath: '/payroll',
+      });
+      showToast('Payroll record saved (preview session)');
+      return record;
+    },
+    [employees, payrollRecords, pushNotification, showToast],
+  );
+
+  // ---------------- Notifications ----------------
   const markNotificationRead = useCallback((id: string) => {
     setNotifications((prev) =>
       prev.map((n) => (n.id === id ? { ...n, unread: false } : n)),
@@ -345,7 +684,7 @@ export function PreviewStoreProvider({ children }: { children: React.ReactNode }
 
   const markAllNotificationsRead = useCallback(() => {
     setNotifications((prev) => prev.map((n) => ({ ...n, unread: false })));
-    showToast('All preview notifications marked as read');
+    showToast('All notifications marked as read');
   }, [showToast]);
 
   const unreadCount = useMemo(
@@ -353,32 +692,41 @@ export function PreviewStoreProvider({ children }: { children: React.ReactNode }
     [notifications],
   );
 
+  // ---------------- Settings & Backup ----------------
   const updateSettings = useCallback(
     (partial: Partial<WorkspaceSettings>) => {
       setSettings((prev) => ({ ...prev, ...partial }));
-      showToast('Preview updated: settings applied for this session only');
+      showToast('Company & admin settings updated (preview session)');
     },
     [showToast],
   );
 
   const exportBackupSnapshot = useCallback(() => {
-    const payload = {
-      exportedAt: new Date().toISOString(),
-      mode: 'UI_PREVIEW_SNAPSHOT',
-      note: 'This JSON export contains in-memory preview data only. Real SQLite backup will be powered by the Node.js + Express backend.',
-      appConfig: {
-        appName: appConfig.appName,
-        version: appConfig.version,
-        employeeIdPrefix: appConfig.employeeIdPrefix,
+    return JSON.stringify(
+      {
+        exportedAt: new Date().toISOString(),
+        mode: 'UI_PREVIEW_SNAPSHOT',
+        company: settings.appDisplayName,
+        settings,
+        employees,
+        clients,
+        assignments,
+        attendance,
+        advances,
+        payrollRecords,
       },
-      settings,
-      employees,
-      attendance,
-      payments,
-      advances,
-    };
-    return JSON.stringify(payload, null, 2);
-  }, [advances, attendance, employees, payments, settings]);
+      null,
+      2,
+    );
+  }, [
+    advances,
+    assignments,
+    attendance,
+    clients,
+    employees,
+    payrollRecords,
+    settings,
+  ]);
 
   const value = useMemo<PreviewStoreContextValue>(
     () => ({
@@ -393,22 +741,34 @@ export function PreviewStoreProvider({ children }: { children: React.ReactNode }
       updateEmployee,
       deleteEmployee,
       getEmployeeById,
+      clients,
+      nextClientCode,
+      addClient,
+      updateClient,
+      completeClient,
+      getClientById,
+      assignments,
+      assignEmployeesToClient,
+      replaceStaffAssignment,
+      removeStaffAssignment,
       attendance,
       saveAttendanceBatch,
-      payments,
-      recordSalaryPayment,
       advances,
-      recordAdvanceTransaction,
+      addAdvance,
+      updateAdvance,
+      deleteAdvance,
+      payrollRecords,
+      savePayrollRecord,
       notifications,
       unreadCount,
       markNotificationRead,
       markAllNotificationsRead,
       settings,
       updateSettings,
+      exportBackupSnapshot,
       toastMessage,
       showToast,
       dismissToast,
-      exportBackupSnapshot,
     }),
     [
       session,
@@ -420,22 +780,34 @@ export function PreviewStoreProvider({ children }: { children: React.ReactNode }
       updateEmployee,
       deleteEmployee,
       getEmployeeById,
+      clients,
+      nextClientCode,
+      addClient,
+      updateClient,
+      completeClient,
+      getClientById,
+      assignments,
+      assignEmployeesToClient,
+      replaceStaffAssignment,
+      removeStaffAssignment,
       attendance,
       saveAttendanceBatch,
-      payments,
-      recordSalaryPayment,
       advances,
-      recordAdvanceTransaction,
+      addAdvance,
+      updateAdvance,
+      deleteAdvance,
+      payrollRecords,
+      savePayrollRecord,
       notifications,
       unreadCount,
       markNotificationRead,
       markAllNotificationsRead,
       settings,
       updateSettings,
+      exportBackupSnapshot,
       toastMessage,
       showToast,
       dismissToast,
-      exportBackupSnapshot,
     ],
   );
 

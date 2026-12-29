@@ -1,5 +1,9 @@
 import { appConfig } from '../config/appConfig';
-import type { PaymentMethod } from '../types';
+import type {
+  AttendanceStatus,
+  PaymentMethod,
+  PayrollStatus,
+} from '../types';
 
 export function formatCurrency(amount: number): string {
   const safe = Number.isFinite(amount) ? amount : 0;
@@ -10,7 +14,14 @@ export function formatCurrency(amount: number): string {
   }).format(safe);
 }
 
-export function formatShortDate(isoDate: string): string {
+export function formatOptionalCurrency(amount?: number): string {
+  if (typeof amount !== 'number' || !Number.isFinite(amount) || amount <= 0) {
+    return '';
+  }
+  return formatCurrency(amount);
+}
+
+export function formatShortDate(isoDate?: string): string {
   if (!isoDate) return '—';
   const [y, m, d] = isoDate.split('-').map(Number);
   if (!y || !m || !d) return isoDate;
@@ -19,17 +30,6 @@ export function formatShortDate(isoDate: string): string {
     day: '2-digit',
     month: 'short',
     year: 'numeric',
-  });
-}
-
-export function formatDayMonth(isoDate: string): string {
-  if (!isoDate) return '—';
-  const [y, m, d] = isoDate.split('-').map(Number);
-  if (!y || !m || !d) return isoDate;
-  const date = new Date(y, m - 1, d);
-  return date.toLocaleDateString('en-GB', {
-    day: 'numeric',
-    month: 'short',
   });
 }
 
@@ -81,7 +81,7 @@ export function formatTime12h(time24?: string): string {
   return `${hour12}:${String(m).padStart(2, '0')} ${period}`;
 }
 
-export function formatPaymentMethod(method: PaymentMethod): string {
+export function formatPaymentMethod(method?: PaymentMethod): string {
   switch (method) {
     case 'bank_transfer':
       return 'Bank transfer';
@@ -90,8 +90,63 @@ export function formatPaymentMethod(method: PaymentMethod): string {
     case 'cheque':
       return 'Cheque';
     case 'cash':
-    default:
       return 'Cash';
+    default:
+      return '—';
+  }
+}
+
+export function formatAttendanceStatus(status: AttendanceStatus): string {
+  switch (status) {
+    case 'present':
+      return 'Present';
+    case 'absent':
+      return 'Absent';
+    case 'half_day':
+      return 'Half-day';
+    case 'weekly_off':
+      return 'Weekly Off';
+    case 'holiday':
+      return 'Holiday';
+  }
+}
+
+export function attendanceBadgeTone(status: AttendanceStatus) {
+  switch (status) {
+    case 'present':
+      return 'success' as const;
+    case 'absent':
+      return 'danger' as const;
+    case 'half_day':
+      return 'warning' as const;
+    case 'weekly_off':
+      return 'neutral' as const;
+    case 'holiday':
+      return 'brand' as const;
+  }
+}
+
+export function formatPayrollStatus(status: PayrollStatus): string {
+  switch (status) {
+    case 'paid':
+      return 'Paid';
+    case 'partially_paid':
+      return 'Partially Paid';
+    case 'unpaid':
+    default:
+      return 'Unpaid';
+  }
+}
+
+export function payrollBadgeTone(status: PayrollStatus) {
+  switch (status) {
+    case 'paid':
+      return 'success' as const;
+    case 'partially_paid':
+      return 'warning' as const;
+    case 'unpaid':
+    default:
+      return 'danger' as const;
   }
 }
 

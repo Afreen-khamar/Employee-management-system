@@ -22,7 +22,6 @@ export function AppHeader({ showBack = false, backTo }: AppHeaderProps) {
 
   return (
     <header className="no-print sticky top-0 z-20 flex h-16 items-center justify-between border-b border-border/80 bg-white/95 px-4 backdrop-blur lg:px-8">
-      {/* Left: Mobile logo/back matches PDF */}
       <div className="flex min-w-0 items-center gap-3">
         {showBack ? (
           <button
@@ -34,32 +33,30 @@ export function AppHeader({ showBack = false, backTo }: AppHeaderProps) {
             <ArrowLeft className="h-5 w-5" strokeWidth={2} />
           </button>
         ) : (
-          <Link to="/" className="shrink-0 lg:hidden" aria-label="Go to Home">
-            <AppLogo size="md" />
+          <Link to="/" className="shrink-0 lg:hidden" aria-label="Go to Dashboard">
+            <AppLogo src={settings.logoUrl} alt={settings.appDisplayName} size="sm" />
           </Link>
         )}
 
         <div className="min-w-0 lg:hidden">
-          <p className="truncate text-[16px] font-extrabold leading-tight text-ink">
+          <p className="truncate text-[15px] font-extrabold leading-tight text-ink">
             {settings.appDisplayName}
           </p>
-          <p className="truncate text-[10px] font-semibold uppercase tracking-wider text-ink-muted">
-            {settings.workspaceSubtitle}
+          <p className="truncate text-[10px] font-semibold italic text-accent-green">
+            {settings.tagline}
           </p>
         </div>
 
-        {/* Desktop top bar context */}
         <div className="hidden lg:flex lg:items-center lg:gap-2.5">
           <span className="inline-flex items-center rounded-full bg-warning-bg px-2.5 py-1 text-[11px] font-bold text-warning-text">
-            UI Preview Mode
+            Frontend Preview
           </span>
           <span className="text-xs text-ink-muted">
-            In-memory preview · SQLite backend not connected yet
+            In-memory preview data · Backend &amp; SQLite will connect later
           </span>
         </div>
       </div>
 
-      {/* Right: Notification bell button matching PDF */}
       <Link
         to="/notifications"
         aria-label={
@@ -72,7 +69,7 @@ export function AppHeader({ showBack = false, backTo }: AppHeaderProps) {
         <Bell className="h-[19px] w-[19px]" strokeWidth={2} />
         {unreadCount > 0 && (
           <span
-            className="absolute right-2 top-2 h-2 w-2 rounded-full bg-brand ring-2 ring-lavender"
+            className="absolute right-2 top-2 h-2 w-2 rounded-full bg-accent-green ring-2 ring-lavender"
             aria-hidden="true"
           />
         )}

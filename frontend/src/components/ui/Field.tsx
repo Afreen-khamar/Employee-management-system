@@ -59,7 +59,7 @@ export const Select = React.forwardRef<
 >(({ className = '', ...props }, ref) => (
   <select
     ref={ref}
-    className={`${controlBase} h-11 py-0 leading-[44px] pr-8 ${className}`}
+    className={`${controlBase} h-11 py-2 pr-8 leading-normal ${className}`}
     {...props}
   />
 ));

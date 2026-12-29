@@ -1,37 +1,54 @@
-import React, { useState } from 'react';
-import { DatabaseBackup, Download, KeyRound, ShieldCheck, Upload } from 'lucide-react';
+import React, { useRef, useState } from 'react';
+import {
+  Building2,
+  DatabaseBackup,
+  Download,
+  Hash,
+  KeyRound,
+  RotateCcw,
+  Upload,
+} from 'lucide-react';
 import { appConfig } from '../config/appConfig';
 import { usePreviewStore } from '../context/PreviewStoreContext';
 import type { PaymentMethod } from '../types';
+import { generateNextEmployeeCode } from '../utils/idGenerator';
 import { triggerTextDownload } from '../utils/salaryCycle';
+import { AppLogo } from '../components/ui/AppLogo';
 import { Button } from '../components/ui/Button';
 import { PreviewModeNotice } from '../components/ui/EmptyState';
-import { Field, Input, Select } from '../components/ui/Field';
-import { InfoBanner } from '../components/ui/InfoBanner';
+import { Field, Input, Select, Textarea } from '../components/ui/Field';
 
 export function SettingsPage() {
-  const { settings, updateSettings, exportBackupSnapshot, showToast } =
-    usePreviewStore();
+  const {
+    settings,
+    updateSettings,
+    employees,
+    exportBackupSnapshot,
+    showToast,
+  } = usePreviewStore();
 
-  const [appDisplayName, setAppDisplayName] = useState(settings.appDisplayName);
-  const [workspaceSubtitle, setWorkspaceSubtitle] = useState(
-    settings.workspaceSubtitle,
-  );
+  const [companyName, setCompanyName] = useState(settings.appDisplayName);
+  const [tagline, setTagline] = useState(settings.tagline);
+  const [logoUrl, setLogoUrl] = useState(settings.logoUrl);
+  const [logoError, setLogoError] = useState<string | null>(null);
+  const [companyAddress, setCompanyAddress] = useState(settings.companyAddress);
+  const [companyPhone, setCompanyPhone] = useState(settings.companyPhone);
   const [ownerDisplayName, setOwnerDisplayName] = useState(
     settings.ownerDisplayName,
   );
   const [ownerEmail, setOwnerEmail] = useState(settings.ownerEmail);
+  const [empPrefix, setEmpPrefix] = useState(settings.employeeIdPrefix);
+  const [empPadding, setEmpPadding] = useState(String(settings.employeeIdPadding));
   const [defaultCheckIn, setDefaultCheckIn] = useState(settings.defaultCheckIn);
   const [defaultCheckOut, setDefaultCheckOut] = useState(
     settings.defaultCheckOut,
   );
-  const [defaultSalaryStartDay, setDefaultSalaryStartDay] = useState(
-    String(settings.defaultSalaryStartDay),
-  );
   const [defaultPaymentMethod, setDefaultPaymentMethod] =
     useState<PaymentMethod>(settings.defaultPaymentMethod);
 
-  // Password change preview form
+  const logoInputRef = useRef<HTMLInputElement>(null);
+
+  // Password change preview
   const [currentPw, setCurrentPw] = useState('');
   const [newPw, setNewPw] = useState('');
   const [confirmPw, setConfirmPw] = useState('');
@@ -39,21 +56,53 @@ export function SettingsPage() {
     type: 'error' | 'info';
     text: string;
   } | null>(null);
-
   const [backupFileNote, setBackupFileNote] = useState<string | null>(null);
+
+  const nextIdPreview = generateNextEmployeeCode(
+    employees,
+    empPrefix || 'EMP',
+    Number(empPadding) || 4,
+  );
+
+  const handleLogoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (
+      !['image/jpeg', 'image/png'].includes(file.type) &&
+      !/\.(jpe?g|png)$/i.test(file.name)
+    ) {
+      setLogoError('Upload a JPG, JPEG, or PNG image file.');
+      e.target.value = '';
+      return;
+    }
+    if (file.size > 2 * 1024 * 1024) {
+      setLogoError('Logo image must be under 2 MB.');
+      e.target.value = '';
+      return;
+    }
+    setLogoError(null);
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') setLogoUrl(reader.result);
+    };
+    reader.readAsDataURL(file);
+  };
 
   const handleSaveSettings = (e: React.FormEvent) => {
     e.preventDefault();
-    const startDay = Math.min(31, Math.max(1, Number(defaultSalaryStartDay) || 1));
+    const safePadding = Math.min(8, Math.max(2, Number(empPadding) || 4));
     updateSettings({
-      appDisplayName: appDisplayName.trim() || appConfig.appName,
-      workspaceSubtitle:
-        workspaceSubtitle.trim() || appConfig.workspaceSubtitle,
+      appDisplayName: companyName.trim() || appConfig.appName,
+      tagline: tagline.trim() || appConfig.tagline,
+      logoUrl: logoUrl || appConfig.logoPath,
+      companyAddress: companyAddress.trim() || appConfig.companyAddress,
+      companyPhone: companyPhone.trim() || appConfig.companyPhone,
       ownerDisplayName: ownerDisplayName.trim() || appConfig.ownerDisplayName,
       ownerEmail: ownerEmail.trim() || appConfig.ownerEmailPlaceholder,
+      employeeIdPrefix: (empPrefix.trim() || 'EMP').toUpperCase(),
+      employeeIdPadding: safePadding,
       defaultCheckIn,
       defaultCheckOut,
-      defaultSalaryStartDay: startDay,
       defaultPaymentMethod,
     });
   };
@@ -80,7 +129,7 @@ export function SettingsPage() {
     }
     setPwMessage({
       type: 'info',
-      text: 'UI Preview only: Owner password hashing and storage will run on the Node.js + Express + SQLite backend.',
+      text: 'Frontend preview: password hashing and storage will run on Node.js + Express + SQLite.',
     });
     setCurrentPw('');
     setNewPw('');
@@ -91,11 +140,11 @@ export function SettingsPage() {
     const json = exportBackupSnapshot();
     const dateStamp = new Date().toISOString().slice(0, 10);
     triggerTextDownload(
-      `ems-preview-backup-${dateStamp}.json`,
+      `wellbeing-backup-preview-${dateStamp}.json`,
       json,
       'application/json',
     );
-    showToast('Exported JSON snapshot (UI preview data only)');
+    showToast('Exported preview backup JSON snapshot');
   };
 
   const handleValidateBackupFile = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -106,16 +155,14 @@ export function SettingsPage() {
       try {
         const parsed = JSON.parse(String(reader.result));
         if (!Array.isArray(parsed.employees)) {
-          setBackupFileNote(
-            'Selected JSON file does not match the expected backup snapshot format.',
-          );
+          setBackupFileNote('Invalid snapshot format: missing employees list.');
           return;
         }
         setBackupFileNote(
-          `Valid backup snapshot detected (${parsed.employees.length} employee records). Real restore will run through the SQLite backend once connected.`,
+          `Valid snapshot (${parsed.employees.length} employees, ${parsed.clients?.length ?? 0} clients). Full restore will connect to SQLite later.`,
         );
       } catch {
-        setBackupFileNote('Could not parse JSON file. Select a valid backup export.');
+        setBackupFileNote('Could not parse JSON file.');
       }
     };
     reader.readAsText(file);
@@ -126,118 +173,219 @@ export function SettingsPage() {
     <div className="space-y-5">
       <div>
         <h1 className="text-[28px] font-extrabold tracking-tight text-ink">
-          Settings &amp; Backup
+          Settings
         </h1>
         <p className="mt-1 text-sm text-ink-secondary">
-          Configure workspace defaults, owner security, and local backup snapshots.
+          Company branding, contact details, ID format, currency, and admin
+          settings.
         </p>
       </div>
 
       <PreviewModeNotice />
 
-      {/* Workspace & Defaults */}
-      <form
-        onSubmit={handleSaveSettings}
-        className="space-y-5 rounded-[16px] border border-border bg-white p-5 lg:p-6"
-      >
-        <div className="flex items-center gap-2.5">
-          <span className="inline-flex h-9 w-9 items-center justify-center rounded-[10px] bg-lavender text-brand">
-            <ShieldCheck className="h-5 w-5" />
-          </span>
-          <div>
-            <h2 className="text-base font-bold text-ink">Workspace configuration</h2>
-            <p className="text-xs text-ink-secondary">
-              Central default name is defined in{' '}
-              <code className="rounded bg-lavender-muted px-1 py-0.5 font-mono text-[11px] text-brand">
-                src/config/appConfig.ts
-              </code>
-              .
-            </p>
+      <form onSubmit={handleSaveSettings} className="space-y-5">
+        {/* Company Profile & Logo */}
+        <section className="space-y-5 rounded-[16px] border border-border bg-white p-5 lg:p-6">
+          <div className="flex items-center gap-2.5">
+            <span className="inline-flex h-9 w-9 items-center justify-center rounded-[10px] bg-lavender text-brand">
+              <Building2 className="h-5 w-5" />
+            </span>
+            <div>
+              <h2 className="text-base font-bold text-ink">
+                Company profile &amp; logo
+              </h2>
+              <p className="text-xs text-ink-secondary">
+                Displayed across the sidebar, login page, and A4 payslips.
+              </p>
+            </div>
           </div>
-        </div>
 
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          <Field label="Application name" htmlFor="set-appname">
-            <Input
-              id="set-appname"
-              value={appDisplayName}
-              onChange={(e) => setAppDisplayName(e.target.value)}
-            />
-          </Field>
-          <Field label="Workspace subtitle" htmlFor="set-subtitle">
-            <Input
-              id="set-subtitle"
-              value={workspaceSubtitle}
-              onChange={(e) => setWorkspaceSubtitle(e.target.value)}
-            />
-          </Field>
-          <Field label="Owner display name" htmlFor="set-owner">
-            <Input
-              id="set-owner"
-              value={ownerDisplayName}
-              onChange={(e) => setOwnerDisplayName(e.target.value)}
-            />
-          </Field>
-          <Field label="Owner email" htmlFor="set-email">
-            <Input
-              id="set-email"
-              type="email"
-              value={ownerEmail}
-              onChange={(e) => setOwnerEmail(e.target.value)}
-            />
-          </Field>
-          <Field label="Default check-in time" htmlFor="set-in">
-            <Input
-              id="set-in"
-              type="time"
-              value={defaultCheckIn}
-              onChange={(e) => setDefaultCheckIn(e.target.value)}
-            />
-          </Field>
-          <Field label="Default check-out time" htmlFor="set-out">
-            <Input
-              id="set-out"
-              type="time"
-              value={defaultCheckOut}
-              onChange={(e) => setDefaultCheckOut(e.target.value)}
-            />
-          </Field>
-          <Field
-            label="Default salary start day (1–31)"
-            htmlFor="set-salary-day"
-          >
-            <Input
-              id="set-salary-day"
-              type="number"
-              min={1}
-              max={31}
-              value={defaultSalaryStartDay}
-              onChange={(e) => setDefaultSalaryStartDay(e.target.value)}
-            />
-          </Field>
-          <Field label="Default payment method" htmlFor="set-method">
-            <Select
-              id="set-method"
-              value={defaultPaymentMethod}
-              onChange={(e) =>
-                setDefaultPaymentMethod(e.target.value as PaymentMethod)
-              }
-            >
-              <option value="bank_transfer">Bank transfer</option>
-              <option value="upi">UPI</option>
-              <option value="cash">Cash</option>
-              <option value="cheque">Cheque</option>
-            </Select>
-          </Field>
-        </div>
+          {/* Official Logo Upload / Reset */}
+          <div className="flex flex-col gap-4 rounded-[14px] border border-border bg-surface-subtle p-4 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex items-center gap-4">
+              <AppLogo src={logoUrl} alt={companyName} size="xl" />
+              <div>
+                <p className="text-sm font-bold text-ink">Company logo</p>
+                <p className="text-xs text-ink-muted">
+                  Official logo stored at{' '}
+                  <code className="rounded bg-lavender px-1 py-0.5 font-mono text-[11px] text-brand">
+                    {appConfig.logoPath}
+                  </code>
+                </p>
+              </div>
+            </div>
 
-        <div className="flex justify-end border-t border-border pt-4">
-          <Button type="submit">Apply settings (preview)</Button>
-        </div>
+            <div className="flex flex-wrap gap-2">
+              <input
+                ref={logoInputRef}
+                type="file"
+                accept=".jpg,.jpeg,.png,image/jpeg,image/png"
+                onChange={handleLogoUpload}
+                className="sr-only"
+              />
+              <Button
+                variant="lavender"
+                size="sm"
+                onClick={() => logoInputRef.current?.click()}
+              >
+                <Upload className="h-3.5 w-3.5" />
+                <span>Upload logo</span>
+              </Button>
+              {logoUrl !== appConfig.logoPath && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    setLogoUrl(appConfig.logoPath);
+                    setLogoError(null);
+                  }}
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  <span>Reset official logo</span>
+                </Button>
+              )}
+            </div>
+          </div>
+
+          {logoError && (
+            <p className="text-xs font-medium text-danger-text">{logoError}</p>
+          )}
+
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <Field label="Company name" htmlFor="set-company">
+              <Input
+                id="set-company"
+                value={companyName}
+                onChange={(e) => setCompanyName(e.target.value)}
+              />
+            </Field>
+            <Field label="Tagline" htmlFor="set-tagline">
+              <Input
+                id="set-tagline"
+                value={tagline}
+                onChange={(e) => setTagline(e.target.value)}
+              />
+            </Field>
+            <Field label="Company phone number" htmlFor="set-phone">
+              <Input
+                id="set-phone"
+                value={companyPhone}
+                onChange={(e) => setCompanyPhone(e.target.value)}
+              />
+            </Field>
+            <Field label="Currency" htmlFor="set-currency">
+              <Input
+                id="set-currency"
+                value={`${settings.currencyCode} ${settings.currencySymbol} (Indian Rupee)`}
+                disabled
+              />
+            </Field>
+          </div>
+
+          <Field label="Company address" htmlFor="set-address">
+            <Textarea
+              id="set-address"
+              value={companyAddress}
+              onChange={(e) => setCompanyAddress(e.target.value)}
+            />
+          </Field>
+        </section>
+
+        {/* Admin Settings & Employee ID Configuration */}
+        <section className="space-y-5 rounded-[16px] border border-border bg-white p-5 lg:p-6">
+          <div className="flex items-center gap-2.5">
+            <span className="inline-flex h-9 w-9 items-center justify-center rounded-[10px] bg-lavender text-brand">
+              <Hash className="h-5 w-5" />
+            </span>
+            <div>
+              <h2 className="text-base font-bold text-ink">
+                Admin &amp; Employee ID configuration
+              </h2>
+              <p className="text-xs text-ink-secondary">
+                Next auto-generated Employee ID preview:{' '}
+                <strong className="text-brand tabular-nums">
+                  {nextIdPreview}
+                </strong>
+              </p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <Field label="Admin display name" htmlFor="set-owner">
+              <Input
+                id="set-owner"
+                value={ownerDisplayName}
+                onChange={(e) => setOwnerDisplayName(e.target.value)}
+              />
+            </Field>
+            <Field label="Admin email" htmlFor="set-email">
+              <Input
+                id="set-email"
+                type="email"
+                value={ownerEmail}
+                onChange={(e) => setOwnerEmail(e.target.value)}
+              />
+            </Field>
+            <Field label="Employee ID prefix" htmlFor="set-prefix">
+              <Input
+                id="set-prefix"
+                value={empPrefix}
+                onChange={(e) => setEmpPrefix(e.target.value.toUpperCase())}
+                placeholder="EMP"
+              />
+            </Field>
+            <Field label="ID zero-padding digits" htmlFor="set-padding">
+              <Input
+                id="set-padding"
+                type="number"
+                min={2}
+                max={8}
+                value={empPadding}
+                onChange={(e) => setEmpPadding(e.target.value)}
+              />
+            </Field>
+            <Field label="Default check-in" htmlFor="set-in">
+              <Input
+                id="set-in"
+                type="time"
+                value={defaultCheckIn}
+                onChange={(e) => setDefaultCheckIn(e.target.value)}
+              />
+            </Field>
+            <Field label="Default check-out" htmlFor="set-out">
+              <Input
+                id="set-out"
+                type="time"
+                value={defaultCheckOut}
+                onChange={(e) => setDefaultCheckOut(e.target.value)}
+              />
+            </Field>
+            <Field label="Default payment method" htmlFor="set-method">
+              <Select
+                id="set-method"
+                value={defaultPaymentMethod}
+                onChange={(e) =>
+                  setDefaultPaymentMethod(e.target.value as PaymentMethod)
+                }
+              >
+                <option value="bank_transfer">Bank transfer</option>
+                <option value="upi">UPI</option>
+                <option value="cash">Cash</option>
+                <option value="cheque">Cheque</option>
+              </Select>
+            </Field>
+          </div>
+
+          <div className="flex justify-end border-t border-border pt-4">
+            <Button type="submit" size="lg">
+              Save settings (preview)
+            </Button>
+          </div>
+        </section>
       </form>
 
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
-        {/* Owner Password Change */}
+        {/* Password */}
         <form
           onSubmit={handlePasswordSubmit}
           className="space-y-4 rounded-[16px] border border-border bg-white p-5"
@@ -247,9 +395,9 @@ export function SettingsPage() {
               <KeyRound className="h-5 w-5" />
             </span>
             <div>
-              <h2 className="text-base font-bold text-ink">Owner password</h2>
+              <h2 className="text-base font-bold text-ink">Admin password</h2>
               <p className="text-xs text-ink-secondary">
-                Single owner account security
+                Single administrator account security
               </p>
             </div>
           </div>
@@ -296,30 +444,29 @@ export function SettingsPage() {
           </Button>
         </form>
 
-        {/* Local Backup & Restore */}
+        {/* Backup Snapshot */}
         <section className="space-y-4 rounded-[16px] border border-border bg-white p-5">
           <div className="flex items-center gap-2.5">
             <span className="inline-flex h-9 w-9 items-center justify-center rounded-[10px] bg-lavender text-brand">
               <DatabaseBackup className="h-5 w-5" />
             </span>
             <div>
-              <h2 className="text-base font-bold text-ink">Local backup &amp; restore</h2>
+              <h2 className="text-base font-bold text-ink">Local backup snapshot</h2>
               <p className="text-xs text-ink-secondary">
-                Future SQLite database backup interface
+                Preview JSON export &amp; file validation
               </p>
             </div>
           </div>
 
-          <InfoBanner>
-            Employee IDs automatically follow the{' '}
-            <strong>{appConfig.employeeIdPrefix}-0001</strong> format. Backend API
-            target: <code className="font-mono text-xs">{appConfig.apiBaseUrl}</code>
-          </InfoBanner>
+          <p className="text-sm text-ink-secondary">
+            Real SQLite database backup and restore will be enabled once the
+            Node.js + Express backend is developed.
+          </p>
 
           <div className="space-y-2.5">
             <Button onClick={handleExportBackup} fullWidth>
               <Download className="h-4 w-4" />
-              <span>Export JSON snapshot (preview)</span>
+              <span>Export JSON snapshot</span>
             </Button>
 
             <label className="flex h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-[12px] border border-border bg-white text-sm font-semibold text-brand transition-colors hover:border-border-strong hover:bg-surface-subtle">

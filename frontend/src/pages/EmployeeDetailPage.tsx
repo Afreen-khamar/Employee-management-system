@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import {
   ArrowLeft,
   Calendar,
-  HandCoins,
+  HeartPulse,
   MapPin,
   Pencil,
   Phone,
@@ -12,14 +12,13 @@ import {
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { usePreviewStore } from '../context/PreviewStoreContext';
 import {
-  computeEmployeeAdvanceBalance,
-  getCycleDueDate,
-} from '../utils/salaryCycle';
-import {
+  attendanceBadgeTone,
+  formatAttendanceStatus,
   formatCurrency,
-  formatPaymentMethod,
+  formatPayrollStatus,
   formatShortDate,
   formatTime12h,
+  payrollBadgeTone,
 } from '../utils/format';
 import { EmployeeFormModal } from '../components/employees/EmployeeFormModal';
 import { Avatar } from '../components/ui/Avatar';
@@ -36,40 +35,37 @@ export function EmployeeDetailPage() {
     updateEmployee,
     deleteEmployee,
     attendance,
-    payments,
-    advances,
-    referenceDate,
-    settings,
+    payrollRecords,
+    assignments,
+    clients,
   } = usePreviewStore();
 
   const [editOpen, setEditOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
 
   const employee = id ? getEmployeeById(id) : undefined;
-  const cycleMonth = referenceDate.slice(0, 7);
 
   const details = useMemo(() => {
     if (!employee) return null;
     const empAttendance = attendance
       .filter((a) => a.employeeId === employee.id)
       .sort((a, b) => b.date.localeCompare(a.date));
-    const empPayments = payments
+    const empPayroll = payrollRecords
       .filter((p) => p.employeeId === employee.id)
-      .sort((a, b) => b.paymentDate.localeCompare(a.paymentDate));
-    const empAdvances = advances
-      .filter((t) => t.employeeId === employee.id)
-      .sort((a, b) => b.date.localeCompare(a.date));
-    const advanceBalance = computeEmployeeAdvanceBalance(employee.id, advances);
-    const nextDue = getCycleDueDate(cycleMonth, employee.salaryStartDay);
+      .sort((a, b) => b.salaryMonth.localeCompare(a.salaryMonth));
+    const activeClientAssignments = assignments
+      .filter((a) => a.employeeId === employee.id && a.status === 'active')
+      .map((a) => ({
+        assignment: a,
+        client: clients.find((c) => c.id === a.clientId),
+      }));
 
     return {
       empAttendance,
-      empPayments,
-      empAdvances,
-      advanceBalance,
-      nextDue,
+      empPayroll,
+      activeClientAssignments,
     };
-  }, [advances, attendance, cycleMonth, employee, payments]);
+  }, [assignments, attendance, clients, employee, payrollRecords]);
 
   if (!employee || !details) {
     return (
@@ -104,11 +100,16 @@ export function EmployeeDetailPage() {
         </Link>
       </div>
 
-      {/* Hero Profile Card */}
+      {/* Profile Header */}
       <section className="rounded-[20px] border border-border bg-white p-5 lg:p-6">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-center gap-4">
-            <Avatar name={employee.fullName} src={employee.photoUrl} status={employee.status} size="lg" />
+            <Avatar
+              name={employee.fullName}
+              src={employee.photoUrl}
+              status={employee.status}
+              size="lg"
+            />
             <div>
               <div className="flex flex-wrap items-center gap-2">
                 <h1 className="text-2xl font-extrabold tracking-tight text-ink">
@@ -150,12 +151,12 @@ export function EmployeeDetailPage() {
         </div>
       </section>
 
-      {/* Financial Summary Tiles */}
+      {/* Summary Tiles (NO outstanding advance balance!) */}
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
         <div className="rounded-[14px] border border-border bg-white p-4">
           <div className="flex items-center justify-between">
             <span className="text-xs font-bold uppercase tracking-wider text-ink-muted">
-              Monthly salary
+              Fixed monthly salary
             </span>
             <Wallet className="h-4 w-4 text-brand" />
           </div>
@@ -163,22 +164,27 @@ export function EmployeeDetailPage() {
             {formatCurrency(employee.monthlySalary)}
           </p>
           <p className="mt-0.5 text-xs text-ink-secondary">
-            Cycle day {employee.salaryStartDay} · Next due {formatShortDate(details.nextDue)}
+            Optional deductions managed in Salary &amp; Payslips
           </p>
         </div>
 
         <div className="rounded-[14px] border border-border bg-white p-4">
           <div className="flex items-center justify-between">
             <span className="text-xs font-bold uppercase tracking-wider text-ink-muted">
-              Advance balance
+              Active client duties
             </span>
-            <HandCoins className="h-4 w-4 text-brand" />
+            <HeartPulse className="h-4 w-4 text-accent-green" />
           </div>
           <p className="mt-2 text-2xl font-extrabold text-ink tabular-nums">
-            {formatCurrency(Math.max(0, details.advanceBalance))}
+            {details.activeClientAssignments.length}
           </p>
           <p className="mt-0.5 text-xs text-ink-secondary">
-            {details.empAdvances.length} advance / repayment entries
+            {details.activeClientAssignments.length > 0
+              ? details.activeClientAssignments
+                  .map((item) => item.client?.fullName)
+                  .filter(Boolean)
+                  .join(', ')
+              : 'Not currently assigned'}
           </p>
         </div>
 
@@ -193,12 +199,12 @@ export function EmployeeDetailPage() {
             {details.empAttendance.length}
           </p>
           <p className="mt-0.5 text-xs text-ink-secondary">
-            Manual entries recorded in preview
+            Recorded in current preview
           </p>
         </div>
       </div>
 
-      {/* Attendance & Payments */}
+      {/* Attendance & Payroll History */}
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
         <section className="space-y-3 rounded-[16px] border border-border bg-white p-5">
           <div className="flex items-center justify-between">
@@ -221,20 +227,15 @@ export function EmployeeDetailPage() {
                       {formatShortDate(rec.date)}
                     </p>
                     <p className="text-xs text-ink-secondary">
-                      {rec.status === 'present' && rec.checkIn
+                      {(rec.status === 'present' || rec.status === 'half_day') &&
+                      rec.checkIn
                         ? `${formatTime12h(rec.checkIn)}${rec.checkOut ? ` – ${formatTime12h(rec.checkOut)}` : ''}`
                         : rec.note || 'Manual record'}
                     </p>
                   </div>
                   <StatusBadge
-                    label={rec.status.charAt(0).toUpperCase() + rec.status.slice(1)}
-                    tone={
-                      rec.status === 'present'
-                        ? 'success'
-                        : rec.status === 'absent'
-                          ? 'danger'
-                          : 'neutral'
-                    }
+                    label={formatAttendanceStatus(rec.status)}
+                    tone={attendanceBadgeTone(rec.status)}
                   />
                 </div>
               ))}
@@ -244,29 +245,35 @@ export function EmployeeDetailPage() {
 
         <section className="space-y-3 rounded-[16px] border border-border bg-white p-5">
           <div className="flex items-center justify-between">
-            <h2 className="text-base font-bold text-ink">Recent salary payments</h2>
+            <h2 className="text-base font-bold text-ink">Salary history</h2>
             <Link to="/payroll" className="text-xs font-semibold text-brand hover:underline">
-              View history
+              Payroll history
             </Link>
           </div>
-          {details.empPayments.length === 0 ? (
-            <p className="text-sm text-ink-muted">No salary payments recorded yet.</p>
+          {details.empPayroll.length === 0 ? (
+            <p className="text-sm text-ink-muted">No payroll records yet.</p>
           ) : (
             <div className="space-y-2.5">
-              {details.empPayments.slice(0, 5).map((pay) => (
+              {details.empPayroll.slice(0, 5).map((pay) => (
                 <div
                   key={pay.id}
                   className="flex items-center justify-between rounded-[12px] border border-border px-3.5 py-2.5"
                 >
                   <div>
                     <p className="text-sm font-semibold text-ink tabular-nums">
-                      {formatCurrency(pay.amount)}
+                      {pay.salaryMonth} · Net {formatCurrency(pay.netPayable)}
                     </p>
-                    <p className="text-xs text-ink-secondary">
-                      {formatShortDate(pay.paymentDate)} · {formatPaymentMethod(pay.method)}
+                    <p className="text-xs text-ink-secondary tabular-nums">
+                      Paid {formatCurrency(pay.amountPaid)}
+                      {pay.remainingBalance > 0
+                        ? ` · Bal ${formatCurrency(pay.remainingBalance)}`
+                        : ''}
                     </p>
                   </div>
-                  <StatusBadge label={pay.cycleMonth} tone="brand" />
+                  <StatusBadge
+                    label={formatPayrollStatus(pay.status)}
+                    tone={payrollBadgeTone(pay.status)}
+                  />
                 </div>
               ))}
             </div>
@@ -274,7 +281,6 @@ export function EmployeeDetailPage() {
         </section>
       </div>
 
-      {/* Extra Notes */}
       {(employee.emergencyContact || employee.notes) && (
         <section className="rounded-[16px] border border-border bg-white p-5">
           <h2 className="text-base font-bold text-ink">Additional details</h2>
@@ -289,7 +295,7 @@ export function EmployeeDetailPage() {
             </div>
             <div>
               <p className="text-xs font-semibold uppercase tracking-wide text-ink-muted">
-                Owner notes
+                Notes
               </p>
               <p className="mt-1 text-ink-secondary">{employee.notes || '—'}</p>
             </div>
@@ -302,7 +308,6 @@ export function EmployeeDetailPage() {
         onClose={() => setEditOpen(false)}
         employeeCode={employee.employeeCode}
         initialEmployee={employee}
-        defaultSalaryStartDay={settings.defaultSalaryStartDay}
         onSave={(input) => updateEmployee(employee.id, input)}
       />
 
@@ -318,7 +323,7 @@ export function EmployeeDetailPage() {
             <strong className="font-semibold text-ink">
               {employee.fullName} ({employee.employeeCode})
             </strong>{' '}
-            from the preview session? No backend database is affected.
+            from the preview list?
           </p>
           <div className="flex justify-end gap-2">
             <Button variant="outline" onClick={() => setDeleteOpen(false)}>
@@ -331,7 +336,7 @@ export function EmployeeDetailPage() {
                 navigate('/employees');
               }}
             >
-              Delete (preview)
+              Delete
             </Button>
           </div>
         </div>

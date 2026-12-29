@@ -1,39 +1,41 @@
 @import "tailwindcss";
 
 @theme {
-  /* Brand palette extracted from the reference design PDF */
-  --color-brand: #5b37c8;
-  --color-brand-hover: #4c2cb0;
-  --color-brand-active: #412399;
-  --color-brand-deep: #281856;
-  --color-brand-mid: #4d2bb8;
-  --color-brand-bright: #6739da;
+  /* WellBeing Healthcare Service — Official Blue & Green palette */
+  --color-brand: #0b47b8;
+  --color-brand-hover: #083a97;
+  --color-brand-active: #062e7a;
+  --color-brand-deep: #072357;
+  --color-brand-mid: #0e5cd6;
+  --color-brand-bright: #109b27;
+  --color-accent-green: #109b27;
+  --color-accent-green-hover: #0d8220;
 
-  /* Lavender tinted surfaces */
-  --color-lavender: #f1eefd;
-  --color-lavender-hover: #e7e2fb;
-  --color-lavender-muted: #f7f6fc;
-  --color-lavender-text: #46328f;
+  /* Soft blue tinted surfaces (preserving Figma layout rhythm) */
+  --color-lavender: #eef4ff;
+  --color-lavender-hover: #dfeaff;
+  --color-lavender-muted: #f5f8ff;
+  --color-lavender-text: #0a368e;
 
   /* Neutrals */
   --color-canvas: #ffffff;
   --color-surface: #ffffff;
-  --color-surface-subtle: #faf9fd;
-  --color-border: #e5e4ec;
-  --color-border-strong: #d4d2e0;
-  --color-ink: #151520;
-  --color-ink-secondary: #5a5b6a;
-  --color-ink-muted: #6f7180;
+  --color-surface-subtle: #f7f9fc;
+  --color-border: #e2e8f0;
+  --color-border-strong: #cbd5e1;
+  --color-ink: #0f1b2d;
+  --color-ink-secondary: #4c5d73;
+  --color-ink-muted: #64748b;
 
   /* Semantic status badges */
-  --color-success-bg: #e6f5ec;
-  --color-success-text: #1c6a40;
+  --color-success-bg: #e7f6ea;
+  --color-success-text: #0e6f1e;
   --color-warning-bg: #fbf3e0;
   --color-warning-text: #7a5410;
   --color-danger-bg: #fceaea;
   --color-danger-text: #9b2c2c;
-  --color-neutral-bg: #f0eefa;
-  --color-neutral-text: #3f3570;
+  --color-neutral-bg: #edf2f8;
+  --color-neutral-text: #2e4362;
 
   --font-sans: "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI",
     Roboto, sans-serif;
@@ -70,18 +72,18 @@
 
 .hero-gradient {
   background: linear-gradient(
-    130deg,
-    #261753 0%,
-    #361e7c 48%,
-    #6739da 100%
+    125deg,
+    #072357 0%,
+    #0b47b8 58%,
+    #109b27 100%
   );
 }
 
 .login-hero-surface {
   background: linear-gradient(
     145deg,
-    #261753 0%,
-    #2e1b63 100%
+    #072357 0%,
+    #0b47b8 100%
   );
 }
 
@@ -89,7 +91,6 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* Smooth custom scrollbar for desktop sidebar/tables */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
@@ -98,18 +99,54 @@
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: #d8d5e6;
+  background: #cbd5e1;
   border-radius: 9999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #bdb8d4;
+  background: #94a3b8;
+}
+
+/* Crisp A4 Payslip Printing */
+@page {
+  size: A4 portrait;
+  margin: 12mm;
 }
 
 @media print {
   .no-print {
     display: none !important;
   }
+
   body {
     background: #ffffff !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  /* When payslip print view is active, render only the payslip document */
+  body.printing-payslip #root > * {
+    visibility: hidden;
+  }
+
+  body.printing-payslip .payslip-print-root,
+  body.printing-payslip .payslip-print-root * {
+    visibility: visible;
+  }
+
+  body.printing-payslip .payslip-print-root {
+    position: fixed !important;
+    inset: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #ffffff !important;
+    border: none !important;
+    box-shadow: none !important;
+    border-radius: 0 !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    overflow: visible !important;
+    z-index: 9999 !important;
   }
 }

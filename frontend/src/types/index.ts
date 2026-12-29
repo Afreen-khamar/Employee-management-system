@@ -7,12 +7,14 @@ export interface Employee {
   employeeCode: string;
   fullName: string;
   phone: string;
+  /** Designation / role */
   role: string;
   department: string;
   status: EmployeeStatus;
   joiningDate: string; // YYYY-MM-DD
-  /** Day of month (1-31) when this employee's monthly salary cycle begins/is due */
+  /** Optional salary cycle start day (1-31) */
   salaryStartDay: number;
+  /** Fixed monthly salary in INR */
   monthlySalary: number;
   /** Optional profile photo (data URL in preview mode; file URL/path once backend is connected) */
   photoUrl?: string;
@@ -28,63 +30,128 @@ export type EmployeeFormInput = Omit<
   'id' | 'employeeCode' | 'createdAt' | 'updatedAt'
 >;
 
-export type AttendanceStatus = 'present' | 'absent' | 'leave';
+export type ClientStatus = 'active' | 'completed';
+
+export interface Client {
+  id: string;
+  /** Auto-generated client code in CLT-0001 format */
+  clientCode: string;
+  fullName: string;
+  phone: string;
+  address: string;
+  serviceRequired: string;
+  startDate: string; // YYYY-MM-DD
+  status: ClientStatus;
+  completionDate?: string; // YYYY-MM-DD
+  notes?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type ClientFormInput = Omit<
+  Client,
+  'id' | 'clientCode' | 'status' | 'completionDate' | 'createdAt' | 'updatedAt'
+>;
+
+export type AssignmentStatus = 'active' | 'replaced' | 'removed' | 'completed';
+
+/**
+ * Historical staff assignment record.
+ * Never overwritten or deleted: every replacement creates a new record
+ * while marking the previous assignment as 'replaced'.
+ */
+export interface StaffAssignment {
+  id: string;
+  clientId: string;
+  employeeId: string;
+  roleNote?: string;
+  startDate: string; // YYYY-MM-DD
+  endDate?: string; // YYYY-MM-DD
+  status: AssignmentStatus;
+  replacedByEmployeeId?: string;
+  replacedDate?: string; // YYYY-MM-DD
+  replacementReason?: string;
+  createdAt: string;
+}
+
+export type AttendanceStatus =
+  | 'present'
+  | 'absent'
+  | 'half_day'
+  | 'weekly_off'
+  | 'holiday';
 
 export interface AttendanceRecord {
   id: string;
   employeeId: string;
   date: string; // YYYY-MM-DD
   status: AttendanceStatus;
-  checkIn?: string; // e.g., '09:00'
-  checkOut?: string; // e.g., '17:00'
+  checkIn?: string;
+  checkOut?: string;
   note?: string;
   recordedAt: string;
 }
 
-export type SalaryCycleStatus = 'pending' | 'partially_paid' | 'paid';
+export type AdvancePaymentStatus = 'paid' | 'not_paid';
+
+/**
+ * Advance record (no repayment, no outstanding balance tracking).
+ * Default amount is 15% of employee's monthly fixed salary when created,
+ * editable by admin. Deducted from salary ONLY if status === 'paid'.
+ */
+export interface AdvanceRecord {
+  id: string;
+  employeeId: string;
+  salaryMonth: string; // YYYY-MM
+  /** Auto-calculated 15% default at creation time */
+  defaultAmount: number;
+  /** Final admin-confirmed advance amount */
+  amount: number;
+  /** Exact date on which the advance was paid */
+  paymentDate?: string; // YYYY-MM-DD
+  status: AdvancePaymentStatus;
+  notes?: string;
+  createdAt: string;
+  updatedAt: string;
+}
 
 export type PaymentMethod = 'cash' | 'bank_transfer' | 'upi' | 'cheque';
 
-export interface SalaryPayment {
+export type PayrollStatus = 'unpaid' | 'partially_paid' | 'paid';
+
+/**
+ * Six optional salary deduction fields.
+ * Undefined/blank stays blank in the UI and payslip, and counts as 0 in calculations.
+ */
+export interface SalaryDeductions {
+  advance?: number;
+  food?: number;
+  accommodation?: number;
+  transport?: number;
+  penalty?: number;
+  leave?: number;
+}
+
+export interface PayrollRecord {
   id: string;
   employeeId: string;
-  /** Cycle month key, e.g., '2026-12' */
-  cycleMonth: string;
-  amount: number;
-  /** Optional advance deduction applied during this payment */
-  advanceDeduction: number;
-  netPaid: number;
-  paymentDate: string; // YYYY-MM-DD
-  method: PaymentMethod;
+  salaryMonth: string; // YYYY-MM
+  baseSalary: number;
+  deductions: SalaryDeductions;
+  /** Paid advance IDs applied to this payroll record (prevents duplicate deductions) */
+  deductedAdvanceIds: string[];
+  /** Exact date(s) when the deducted advance(s) were paid */
+  advancePaymentDate?: string;
+  totalDeductions: number;
+  netPayable: number;
+  amountPaid: number;
+  remainingBalance: number;
+  paymentDate?: string; // YYYY-MM-DD
+  paymentMethod?: PaymentMethod;
   reference?: string;
   note?: string;
-  createdAt: string;
-}
-
-export interface SalaryCycleSummary {
-  employee: Employee;
-  cycleMonth: string;
-  dueDate: string; // YYYY-MM-DD (clamped to last valid day in shorter months)
-  baseSalary: number;
-  totalPaid: number;
-  advanceDeducted: number;
-  remaining: number;
-  status: SalaryCycleStatus;
-  payments: SalaryPayment[];
-}
-
-export type AdvanceTransactionType = 'advance' | 'repayment';
-
-export interface AdvanceTransaction {
-  id: string;
-  employeeId: string;
-  type: AdvanceTransactionType;
-  amount: number;
-  date: string; // YYYY-MM-DD
-  method: PaymentMethod;
-  reason?: string;
-  reference?: string;
-  createdAt: string;
+  status: PayrollStatus;
+  updatedAt: string;
 }
 
 export type NotificationCategory =
@@ -92,7 +159,8 @@ export type NotificationCategory =
   | 'attendance'
   | 'advance'
   | 'employee'
-  | 'backup'
+  | 'client'
+  | 'assignment'
   | 'system';
 
 export interface AppNotification {
@@ -102,21 +170,26 @@ export interface AppNotification {
   description: string;
   timestampLabel: string;
   unread: boolean;
-  /** Optional route target for click-through navigation */
   targetPath?: string;
 }
 
 export interface WorkspaceSettings {
   appDisplayName: string;
-  workspaceSubtitle: string;
+  tagline: string;
+  logoUrl: string;
+  companyAddress: string;
+  companyPhone: string;
   ownerDisplayName: string;
   ownerEmail: string;
+  employeeIdPrefix: string;
+  employeeIdPadding: number;
+  clientIdPrefix: string;
+  clientIdPadding: number;
+  currencyCode: string;
+  currencySymbol: string;
   defaultCheckIn: string;
   defaultCheckOut: string;
-  defaultSalaryStartDay: number;
   defaultPaymentMethod: PaymentMethod;
-  shortMonthRule: 'last_valid_day';
-  autoBackupReminderDays: number;
 }
 
 export interface AuthSession {

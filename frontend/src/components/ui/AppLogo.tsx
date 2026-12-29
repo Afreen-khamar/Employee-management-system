@@ -1,27 +1,34 @@
-import { HeartHandshake } from 'lucide-react';
+import { appConfig } from '../../config/appConfig';
 
 interface AppLogoProps {
-  size?: 'sm' | 'md' | 'lg';
+  src?: string;
+  alt?: string;
+  size?: 'sm' | 'md' | 'lg' | 'xl';
+  className?: string;
 }
 
-export function AppLogo({ size = 'md' }: AppLogoProps) {
+export function AppLogo({
+  src,
+  alt = appConfig.appName,
+  size = 'md',
+  className = '',
+}: AppLogoProps) {
   const sizes = {
-    sm: 'h-8 w-8 rounded-[10px]',
-    md: 'h-10 w-10 rounded-[12px]',
-    lg: 'h-11 w-11 rounded-[14px]',
-  };
-  const iconSizes = {
-    sm: 'h-4 w-4',
-    md: 'h-5 w-5',
-    lg: 'h-6 w-6',
+    sm: 'h-9 w-9 rounded-[10px] p-0.5',
+    md: 'h-11 w-11 rounded-[12px] p-0.5',
+    lg: 'h-14 w-14 rounded-[14px] p-1',
+    xl: 'h-20 w-20 rounded-[16px] p-1',
   };
 
   return (
     <div
-      className={`inline-flex shrink-0 items-center justify-center bg-brand text-white shadow-xs ${sizes[size]}`}
-      aria-hidden="true"
+      className={`inline-flex shrink-0 items-center justify-center overflow-hidden border border-border bg-white shadow-xs ${sizes[size]} ${className}`}
     >
-      <HeartHandshake className={iconSizes[size]} strokeWidth={2} />
+      <img
+        src={src || appConfig.logoPath}
+        alt={alt}
+        className="h-full w-full object-contain"
+      />
     </div>
   );
 }

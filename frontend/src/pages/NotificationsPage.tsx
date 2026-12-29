@@ -3,8 +3,9 @@ import {
   CalendarCheck,
   CheckCheck,
   ChevronRight,
-  DatabaseBackup,
   HandCoins,
+  HeartPulse,
+  UserCheck,
   Users,
   Wallet,
 } from 'lucide-react';
@@ -25,8 +26,10 @@ function getNotificationIcon(category: NotificationCategory) {
       return <HandCoins className="h-5 w-5" strokeWidth={1.9} />;
     case 'employee':
       return <Users className="h-5 w-5" strokeWidth={1.9} />;
-    case 'backup':
-      return <DatabaseBackup className="h-5 w-5" strokeWidth={1.9} />;
+    case 'client':
+      return <HeartPulse className="h-5 w-5 text-accent-green" strokeWidth={1.9} />;
+    case 'assignment':
+      return <UserCheck className="h-5 w-5 text-accent-green" strokeWidth={1.9} />;
     default:
       return <Calendar className="h-5 w-5" strokeWidth={1.9} />;
   }
@@ -50,16 +53,12 @@ export function NotificationsPage() {
             Notifications
           </h1>
           <p className="mt-1 text-sm text-ink-secondary">
-            Review reminders and updates from {settings.appDisplayName}.
+            Review updates and activity from {settings.appDisplayName}.
           </p>
         </div>
 
         {unreadCount > 0 && (
-          <Button
-            variant="lavender"
-            size="sm"
-            onClick={markAllNotificationsRead}
-          >
+          <Button variant="lavender" size="sm" onClick={markAllNotificationsRead}>
             <CheckCheck className="h-4 w-4" />
             <span>Mark all read ({unreadCount})</span>
           </Button>
@@ -69,7 +68,7 @@ export function NotificationsPage() {
       {notifications.length === 0 ? (
         <EmptyState
           title="No notifications"
-          description="You are all caught up. Reminders for attendance, salary cycles, and backups will appear here."
+          description="Updates for employees, clients, attendance, advances, and payroll will appear here."
         />
       ) : (
         <div className="space-y-3">

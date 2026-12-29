@@ -1,89 +1,105 @@
+import { appConfig } from '../config/appConfig';
 import type {
-  AdvanceTransaction,
-  Employee,
-  SalaryCycleStatus,
-  SalaryCycleSummary,
-  SalaryPayment,
+  AdvanceRecord,
+  PayrollRecord,
+  PayrollStatus,
+  SalaryDeductions,
 } from '../types';
 
 /**
- * Returns the last valid calendar day of a given month (1-indexed month).
+ * Calculates the default advance amount (15% of employee's monthly fixed salary).
+ * Used ONLY as the default value when creating a new advance.
  */
-export function getLastDayOfMonth(year: number, month1Indexed: number): number {
-  return new Date(year, month1Indexed, 0).getDate();
+export function calculateDefaultAdvance(monthlySalary: number): number {
+  const safe = Number.isFinite(monthlySalary) ? Math.max(0, monthlySalary) : 0;
+  return Math.round((safe * appConfig.defaultAdvancePercent) / 100);
 }
 
 /**
- * Calculates a salary cycle due date (YYYY-MM-DD) for a given month key (`YYYY-MM`).
- * Follows the employee's salary start day; shorter months clamp to their last valid day.
+ * Converts an optional deduction value safely into a non-negative number for calculation.
+ * Undefined / blank counts as 0.
  */
-export function getCycleDueDate(monthKey: string, salaryStartDay: number): string {
-  const [year, month] = monthKey.split('-').map(Number);
-  const lastDay = getLastDayOfMonth(year, month);
-  const clampedDay = Math.min(Math.max(1, Math.round(salaryStartDay)), lastDay);
-  return `${year}-${String(month).padStart(2, '0')}-${String(clampedDay).padStart(2, '0')}`;
+export function toNumericDeduction(value?: number): number {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) {
+    return 0;
+  }
+  return Math.round(value);
 }
 
 /**
- * Builds monthly salary cycle summaries for all employees in a given month.
+ * Computes total deductions across all six optional fields.
  */
-export function computeSalaryCycles(
-  employees: Employee[],
-  payments: SalaryPayment[],
-  cycleMonth: string,
-): SalaryCycleSummary[] {
-  return employees
-    .filter((emp) => emp.status !== 'left' || payments.some((p) => p.employeeId === emp.id && p.cycleMonth === cycleMonth))
-    .map((employee) => {
-      const empPayments = payments.filter(
-        (p) => p.employeeId === employee.id && p.cycleMonth === cycleMonth,
-      );
-      const totalPaid = empPayments.reduce((sum, p) => sum + p.amount, 0);
-      const advanceDeducted = empPayments.reduce(
-        (sum, p) => sum + p.advanceDeduction,
-        0,
-      );
-      const remaining = Math.max(0, employee.monthlySalary - totalPaid);
-
-      let status: SalaryCycleStatus = 'pending';
-      if (remaining === 0 && employee.monthlySalary > 0) {
-        status = 'paid';
-      } else if (totalPaid > 0) {
-        status = 'partially_paid';
-      }
-
-      return {
-        employee,
-        cycleMonth,
-        dueDate: getCycleDueDate(cycleMonth, employee.salaryStartDay),
-        baseSalary: employee.monthlySalary,
-        totalPaid,
-        advanceDeducted,
-        remaining,
-        status,
-        payments: empPayments,
-      };
-    });
+export function sumDeductions(deductions: SalaryDeductions): number {
+  return (
+    toNumericDeduction(deductions.advance) +
+    toNumericDeduction(deductions.food) +
+    toNumericDeduction(deductions.accommodation) +
+    toNumericDeduction(deductions.transport) +
+    toNumericDeduction(deductions.penalty) +
+    toNumericDeduction(deductions.leave)
+  );
 }
 
 /**
- * Calculates total outstanding salary advance balance for an employee.
+ * Computes net salary payable = Fixed Monthly Salary - Total Deductions.
  */
-export function computeEmployeeAdvanceBalance(
+export function computeNetSalary(
+  baseSalary: number,
+  deductions: SalaryDeductions,
+): { totalDeductions: number; netPayable: number } {
+  const totalDeductions = sumDeductions(deductions);
+  const netPayable = Math.max(0, Math.round(baseSalary) - totalDeductions);
+  return { totalDeductions, netPayable };
+}
+
+/**
+ * Determines payroll status based on net payable and amount paid.
+ */
+export function derivePayrollStatus(
+  netPayable: number,
+  amountPaid: number,
+): PayrollStatus {
+  if (amountPaid <= 0) return 'unpaid';
+  if (amountPaid >= netPayable) return 'paid';
+  return 'partially_paid';
+}
+
+/**
+ * Collects all Paid advances for an employee + salary month that have NOT yet been
+ * deducted in another payroll record (prevents duplicate deductions).
+ * Not Paid advances are NEVER returned.
+ */
+export function getEligiblePaidAdvances(
   employeeId: string,
-  transactions: AdvanceTransaction[],
-): number {
-  return transactions
-    .filter((tx) => tx.employeeId === employeeId)
-    .reduce((balance, tx) => {
-      return tx.type === 'advance' ? balance + tx.amount : balance - tx.amount;
-    }, 0);
+  salaryMonth: string,
+  advances: AdvanceRecord[],
+  payrollRecords: PayrollRecord[],
+  excludePayrollId?: string,
+): AdvanceRecord[] {
+  const alreadyDeductedIds = new Set<string>();
+  for (const rec of payrollRecords) {
+    if (excludePayrollId && rec.id === excludePayrollId) continue;
+    for (const advId of rec.deductedAdvanceIds) {
+      alreadyDeductedIds.add(advId);
+    }
+  }
+
+  return advances.filter(
+    (adv) =>
+      adv.employeeId === employeeId &&
+      adv.salaryMonth === salaryMonth &&
+      adv.status === 'paid' &&
+      !alreadyDeductedIds.has(adv.id),
+  );
 }
 
 /**
- * Builds a CSV string safely escaped for download previews.
+ * Builds a CSV string safely escaped for download.
  */
-export function buildCsv(headers: string[], rows: (string | number)[][]): string {
+export function buildCsv(
+  headers: string[],
+  rows: (string | number)[][],
+): string {
   const escape = (cell: string | number) => {
     const str = String(cell ?? '');
     if (/[",\n]/.test(str)) {
@@ -97,7 +113,11 @@ export function buildCsv(headers: string[], rows: (string | number)[][]): string
   ].join('\n');
 }
 
-export function triggerTextDownload(filename: string, content: string, mimeType = 'text/plain;charset=utf-8'): void {
+export function triggerTextDownload(
+  filename: string,
+  content: string,
+  mimeType = 'text/plain;charset=utf-8',
+): void {
   const blob = new Blob([content], { type: mimeType });
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');

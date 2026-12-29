@@ -40,7 +40,6 @@ export function EmployeesPage() {
     addEmployee,
     updateEmployee,
     deleteEmployee,
-    settings,
   } = usePreviewStore();
   const [searchParams, setSearchParams] = useSearchParams();
 
@@ -296,7 +295,6 @@ export function EmployeesPage() {
           editingEmployee ? editingEmployee.employeeCode : nextEmployeeCode
         }
         initialEmployee={editingEmployee}
-        defaultSalaryStartDay={settings.defaultSalaryStartDay}
         onSave={(input) => {
           if (editingEmployee) {
             updateEmployee(editingEmployee.id, input);

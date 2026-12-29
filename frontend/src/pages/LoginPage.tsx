@@ -12,11 +12,16 @@ export function LoginPage() {
   const { signInPreview, settings } = usePreviewStore();
   const navigate = useNavigate();
 
-  const [email, setEmail] = useState(settings.ownerEmail || appConfig.ownerEmailPlaceholder);
-  const [password, setPassword] = useState('owner-preview-123');
+  const [email, setEmail] = useState(
+    settings.ownerEmail || appConfig.ownerEmailPlaceholder,
+  );
+  const [password, setPassword] = useState('admin-preview-123');
   const [showPassword, setShowPassword] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
-  const [fieldErrors, setFieldErrors] = useState<{ email?: string; password?: string }>({});
+  const [fieldErrors, setFieldErrors] = useState<{
+    email?: string;
+    password?: string;
+  }>({});
   const [forgotOpen, setForgotOpen] = useState(false);
   const [resetEmail, setResetEmail] = useState('');
   const [resetMessage, setResetMessage] = useState<string | null>(null);
@@ -26,7 +31,7 @@ export function LoginPage() {
     const nextErrors: { email?: string; password?: string } = {};
 
     if (!email.trim()) {
-      nextErrors.email = 'Please enter your owner email or username.';
+      nextErrors.email = 'Please enter your admin email or username.';
     }
     if (!password.trim()) {
       nextErrors.password = 'Please enter your password.';
@@ -46,80 +51,93 @@ export function LoginPage() {
   const handlePreviewIncorrectPassword = () => {
     setFieldErrors({});
     setFormError(
-      'Incorrect email or password. Please check your owner credentials and try again. (Preview error state)',
+      'Incorrect email or password. Please verify your admin credentials and try again. (Preview error state)',
     );
   };
 
   const handleForgotSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!resetEmail.trim() || !resetEmail.includes('@')) {
-      setResetMessage('Please enter a valid owner email address.');
+      setResetMessage('Please enter a valid admin email address.');
       return;
     }
     setResetMessage(
-      'UI Preview only: Password reset instructions will be handled locally by the owner backend once Node.js + Express + SQLite is connected.',
+      'Frontend Preview: Password recovery will be enabled when the backend is connected.',
     );
   };
 
   return (
     <div className="flex min-h-screen flex-col bg-white lg:bg-surface-subtle">
-      {/* Mobile / compact top header matching PDF Page 1 */}
       <header className="mx-auto flex w-full max-w-[460px] items-center justify-between gap-3 px-5 pb-4 pt-6 lg:max-w-5xl lg:px-8 lg:pt-8">
         <div className="flex min-w-0 items-center gap-3">
-          <AppLogo size="md" />
-          <span className="text-[16px] font-extrabold leading-tight tracking-tight text-ink sm:text-[19px]">
-            {settings.appDisplayName}
-          </span>
+          <AppLogo src={settings.logoUrl} alt={settings.appDisplayName} size="md" />
+          <div className="min-w-0">
+            <span className="block text-[16px] font-extrabold leading-tight tracking-tight text-ink sm:text-[19px]">
+              {settings.appDisplayName}
+            </span>
+            <span className="block text-[11px] font-semibold italic text-accent-green">
+              {settings.tagline}
+            </span>
+          </div>
         </div>
-        <span className="shrink-0 whitespace-nowrap text-[11px] font-bold uppercase tracking-wider text-brand sm:text-xs">
+        <span className="shrink-0 whitespace-nowrap rounded-full bg-success-bg px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-success-text sm:text-xs">
           {appConfig.accessLabel}
         </span>
       </header>
 
       <main className="mx-auto flex w-full max-w-[460px] flex-1 flex-col px-5 pb-10 pt-2 lg:max-w-5xl lg:justify-center lg:px-8 lg:pb-16">
         <div className="grid grid-cols-1 gap-5 lg:grid-cols-12 lg:items-stretch lg:gap-8">
-          {/* Deep purple hero card matching PDF Page 1 */}
+          {/* Official Brand Hero Card */}
           <section className="login-hero-surface flex flex-col justify-between rounded-[22px] p-6 text-white lg:col-span-6 lg:p-10">
             <div>
               <div className="inline-flex items-center gap-3">
-                <span className="inline-flex h-10 w-10 items-center justify-center rounded-[12px] bg-brand-bright/85 text-white">
+                <span className="inline-flex h-10 w-10 items-center justify-center rounded-[12px] bg-accent-green text-white">
                   <Lock className="h-[18px] w-[18px]" strokeWidth={2} />
                 </span>
                 <span className="text-xs font-bold uppercase tracking-[0.14em] text-white/90">
-                  Private Workspace
+                  Private Admin Workspace
                 </span>
               </div>
 
-              <h1 className="mt-7 text-[30px] font-extrabold leading-[1.15] tracking-tight lg:mt-12 lg:text-[40px]">
-                Manage your team.
+              <div className="mt-6 inline-flex rounded-[18px] bg-white p-3 shadow-md">
+                <img
+                  src={settings.logoUrl}
+                  alt={settings.appDisplayName}
+                  className="h-20 w-auto object-contain sm:h-24"
+                />
+              </div>
+
+              <h1 className="mt-6 text-[28px] font-extrabold leading-[1.15] tracking-tight lg:text-[36px]">
+                Care for your team.
                 <br />
                 Keep admin simple.
               </h1>
 
-              <p className="mt-4 text-sm leading-relaxed text-white/80 lg:max-w-md lg:text-base">
-                Owner-only workspace for employee records, manual attendance,
-                monthly salary cycles, advances, and payroll reports.
+              <p className="mt-3 text-sm leading-relaxed text-white/85 lg:max-w-md lg:text-base">
+                Manage employees, clients, staff assignments &amp; replacements,
+                attendance, advances, monthly salaries, and A4 payslips in one
+                place.
               </p>
             </div>
 
-            <div className="mt-7 space-y-2 border-t border-white/15 pt-4 text-xs font-medium text-white/80 lg:mt-12">
+            <div className="mt-7 space-y-1.5 border-t border-white/15 pt-4 text-xs font-medium text-white/85">
               <p>
-                {settings.workspaceSubtitle} · {appConfig.ownerDisplayName} access only
+                {settings.appDisplayName} · {settings.tagline}
               </p>
-              <p className="text-white/60">
-                No employee login or self-service portal. Runs locally on your computer.
+              <p className="text-white/65">
+                Admin access only · No employee login or self-service portal.
               </p>
             </div>
           </section>
 
-          {/* Login form card matching PDF Page 1 */}
-          <section className="rounded-[22px] border border-border bg-white p-6 shadow-[0_1px_2px_rgba(21,21,32,0.03)] lg:col-span-6 lg:flex lg:flex-col lg:justify-center lg:p-10">
+          {/* Login form card */}
+          <section className="rounded-[22px] border border-border bg-white p-6 shadow-[0_1px_2px_rgba(15,27,45,0.04)] lg:col-span-6 lg:flex lg:flex-col lg:justify-center lg:p-10">
             <div>
               <h2 className="text-[28px] font-extrabold tracking-tight text-ink">
                 Welcome back
               </h2>
               <p className="mt-1.5 text-[15px] text-ink-secondary">
-                Sign in to manage your employees and payroll.
+                Sign in to manage {settings.appDisplayName}.
               </p>
             </div>
 
@@ -175,7 +193,7 @@ export function LoginPage() {
                         }));
                       }
                     }}
-                    placeholder="Enter owner password"
+                    placeholder="Enter admin password"
                     className="h-12 flex-1"
                   />
                   <button
@@ -225,14 +243,14 @@ export function LoginPage() {
             </form>
 
             <p className="mt-5 rounded-[12px] bg-lavender-muted px-3.5 py-2.5 text-center text-xs text-ink-secondary">
-              <strong className="font-semibold text-ink">UI Preview Mode:</strong>{' '}
-              Authentication will be enforced by Node.js & SQLite in the backend phase.
+              <strong className="font-semibold text-ink">Frontend Preview:</strong>{' '}
+              Authentication will be enforced once Node.js &amp; SQLite are connected.
             </p>
           </section>
         </div>
 
         <footer className="mt-6 text-xs font-medium text-ink-muted">
-          {settings.appDisplayName} / Secure owner workspace
+          {settings.appDisplayName} / {settings.tagline}
         </footer>
       </main>
 
@@ -240,10 +258,10 @@ export function LoginPage() {
         open={forgotOpen}
         onClose={() => setForgotOpen(false)}
         title="Forgot password"
-        subtitle="Owner account recovery (UI preview)"
+        subtitle="Admin account recovery (preview)"
       >
         <form onSubmit={handleForgotSubmit} className="space-y-4">
-          <Field label="Owner email" htmlFor="reset-email">
+          <Field label="Admin email" htmlFor="reset-email">
             <Input
               id="reset-email"
               type="email"

@@ -1,310 +1,417 @@
 import React, { useMemo, useState } from 'react';
-import { ArrowDownLeft, ArrowUpRight, HandCoins, Plus } from 'lucide-react';
+import {
+  CheckCircle2,
+  Clock,
+  HandCoins,
+  Pencil,
+  Plus,
+  Trash2,
+} from 'lucide-react';
 import { appConfig } from '../config/appConfig';
 import { usePreviewStore } from '../context/PreviewStoreContext';
-import type { AdvanceTransactionType, PaymentMethod } from '../types';
-import { computeEmployeeAdvanceBalance } from '../utils/salaryCycle';
+import type { AdvancePaymentStatus, AdvanceRecord } from '../types';
+import { calculateDefaultAdvance } from '../utils/salaryCycle';
 import {
   formatCurrency,
-  formatPaymentMethod,
+  formatMonthLabel,
   formatShortDate,
 } from '../utils/format';
 import { Avatar } from '../components/ui/Avatar';
 import { Button } from '../components/ui/Button';
 import { EmptyState, PreviewModeNotice } from '../components/ui/EmptyState';
-import { Field, Input, Select } from '../components/ui/Field';
+import { Field, Input, Select, Textarea } from '../components/ui/Field';
 import { FilterPills } from '../components/ui/FilterPills';
+import { InfoBanner } from '../components/ui/InfoBanner';
 import { Modal } from '../components/ui/Modal';
 import { StatCard } from '../components/ui/StatCard';
 import { StatusBadge } from '../components/ui/StatusBadge';
 
-type TxFilter = 'all' | AdvanceTransactionType;
+type StatusFilter = 'all' | AdvancePaymentStatus;
 
+/**
+ * Advance Management (WellBeing Healthcare Service rules):
+ * - Default advance amount = 15% of employee's monthly fixed salary (auto-calculated, editable).
+ * - Payment status: Paid / Not Paid.
+ * - Deducted from salary ONLY if status === 'paid'.
+ * - Records exact payment date.
+ * - NO repayment, NO outstanding advance balances, NO automatic monthly deduction.
+ */
 export function AdvancesPage() {
   const {
     employees,
     advances,
-    recordAdvanceTransaction,
+    addAdvance,
+    updateAdvance,
+    deleteAdvance,
     referenceDate,
-    settings,
   } = usePreviewStore();
 
-  const [filter, setFilter] = useState<TxFilter>('all');
+  const [monthFilter, setMonthFilter] = useState('');
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [modalOpen, setModalOpen] = useState(false);
-  const [txType, setTxType] = useState<AdvanceTransactionType>('advance');
+  const [editingAdvance, setEditingAdvance] = useState<AdvanceRecord | null>(null);
+  const [deletingAdvance, setDeletingAdvance] = useState<AdvanceRecord | null>(null);
+
+  // Form state
   const [employeeId, setEmployeeId] = useState(employees[0]?.id ?? '');
+  const [salaryMonth, setSalaryMonth] = useState(referenceDate.slice(0, 7));
+  const [defaultAmount, setDefaultAmount] = useState(0);
   const [amount, setAmount] = useState('');
-  const [date, setDate] = useState(referenceDate);
-  const [method, setMethod] = useState<PaymentMethod>(settings.defaultPaymentMethod);
-  const [reason, setReason] = useState('');
-  const [error, setError] = useState<string | null>(null);
+  const [status, setStatus] = useState<AdvancePaymentStatus>('paid');
+  const [paymentDate, setPaymentDate] = useState(referenceDate);
+  const [notes, setNotes] = useState('');
+  const [formError, setFormError] = useState<string | null>(null);
 
-  const summary = useMemo(() => {
-    const totalDisbursed = advances
-      .filter((t) => t.type === 'advance')
-      .reduce((s, t) => s + t.amount, 0);
-    const totalRepaid = advances
-      .filter((t) => t.type === 'repayment')
-      .reduce((s, t) => s + t.amount, 0);
-    const outstanding = Math.max(0, totalDisbursed - totalRepaid);
-    return { totalDisbursed, totalRepaid, outstanding };
-  }, [advances]);
+  const filtered = useMemo(() => {
+    return advances
+      .filter((adv) => {
+        if (monthFilter && adv.salaryMonth !== monthFilter) return false;
+        if (statusFilter !== 'all' && adv.status !== statusFilter) return false;
+        return true;
+      })
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  }, [advances, monthFilter, statusFilter]);
 
-  const employeeBalances = useMemo(
-    () =>
-      employees
-        .map((emp) => ({
-          employee: emp,
-          balance: computeEmployeeAdvanceBalance(emp.id, advances),
-        }))
-        .filter((row) => row.balance > 0),
-    [advances, employees],
-  );
+  const counts = useMemo(() => {
+    const paid = filtered.filter((a) => a.status === 'paid');
+    const notPaid = filtered.filter((a) => a.status === 'not_paid');
+    return {
+      totalCount: filtered.length,
+      paidCount: paid.length,
+      paidTotal: paid.reduce((s, a) => s + a.amount, 0),
+      notPaidCount: notPaid.length,
+    };
+  }, [filtered]);
 
-  const filteredTx = useMemo(
-    () =>
-      advances
-        .filter((t) => filter === 'all' || t.type === filter)
-        .sort((a, b) => b.date.localeCompare(a.date)),
-    [advances, filter],
-  );
-
-  const openModal = (type: AdvanceTransactionType, preselectedEmployeeId?: string) => {
-    setTxType(type);
-    setEmployeeId(preselectedEmployeeId ?? employees[0]?.id ?? '');
-    setAmount('');
-    setDate(referenceDate);
-    setMethod(settings.defaultPaymentMethod);
-    setReason('');
-    setError(null);
+  const openCreateModal = () => {
+    const firstEmp = employees.find((e) => e.status === 'active') ?? employees[0];
+    const calcDefault = firstEmp ? calculateDefaultAdvance(firstEmp.monthlySalary) : 0;
+    setEditingAdvance(null);
+    setEmployeeId(firstEmp?.id ?? '');
+    setSalaryMonth(referenceDate.slice(0, 7));
+    setDefaultAmount(calcDefault);
+    setAmount(String(calcDefault));
+    setStatus('paid');
+    setPaymentDate(referenceDate);
+    setNotes('');
+    setFormError(null);
     setModalOpen(true);
+  };
+
+  const openEditModal = (adv: AdvanceRecord) => {
+    setEditingAdvance(adv);
+    setEmployeeId(adv.employeeId);
+    setSalaryMonth(adv.salaryMonth);
+    setDefaultAmount(adv.defaultAmount);
+    setAmount(String(adv.amount));
+    setStatus(adv.status);
+    setPaymentDate(adv.paymentDate ?? referenceDate);
+    setNotes(adv.notes ?? '');
+    setFormError(null);
+    setModalOpen(true);
+  };
+
+  const handleEmployeeChange = (newEmpId: string) => {
+    setEmployeeId(newEmpId);
+    const emp = employees.find((e) => e.id === newEmpId);
+    if (emp && !editingAdvance) {
+      const calcDefault = calculateDefaultAdvance(emp.monthlySalary);
+      setDefaultAmount(calcDefault);
+      setAmount(String(calcDefault));
+    }
   };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    const num = Number(amount);
     if (!employeeId) {
-      setError('Select an employee.');
+      setFormError('Select an employee.');
       return;
     }
-    if (!Number.isFinite(num) || num <= 0) {
-      setError('Enter a valid positive amount.');
+    if (!salaryMonth) {
+      setFormError('Select a salary month.');
       return;
     }
-    if (txType === 'repayment') {
-      const currentBal = computeEmployeeAdvanceBalance(employeeId, advances);
-      if (num > currentBal) {
-        setError(
-          `Repayment exceeds current advance balance (${formatCurrency(Math.max(0, currentBal))}).`,
-        );
-        return;
-      }
+    const amt = Number(amount);
+    if (!Number.isFinite(amt) || amt <= 0) {
+      setFormError('Enter a valid positive advance amount.');
+      return;
+    }
+    if (status === 'paid' && !paymentDate) {
+      setFormError('Exact advance payment date is required when status is Paid.');
+      return;
     }
 
-    recordAdvanceTransaction({
+    const payload = {
       employeeId,
-      type: txType,
-      amount: Math.round(num),
-      date,
-      method,
-      reason,
-    });
+      salaryMonth,
+      defaultAmount,
+      amount: Math.round(amt),
+      status,
+      paymentDate: status === 'paid' ? paymentDate : undefined,
+      notes,
+    };
+
+    if (editingAdvance) {
+      updateAdvance(editingAdvance.id, payload);
+    } else {
+      addAdvance(payload);
+    }
     setModalOpen(false);
   };
+
+  const selectedEmployee = employees.find((e) => e.id === employeeId);
 
   return (
     <div className="space-y-5">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <h1 className="text-[28px] font-extrabold tracking-tight text-ink">
-            Salary Advances
+            Advances
           </h1>
           <p className="mt-1 text-sm text-ink-secondary">
-            Track advances issued and repayments collected or deducted.
+            Default advance is {appConfig.defaultAdvancePercent}% of fixed
+            monthly salary (editable). Only Paid advances are deducted.
           </p>
         </div>
 
-        <div className="flex flex-wrap gap-2">
-          <Button variant="lavender" onClick={() => openModal('repayment')}>
-            <ArrowDownLeft className="h-4 w-4" />
-            <span>Record repayment</span>
-          </Button>
-          <Button onClick={() => openModal('advance')}>
-            <Plus className="h-4 w-4" />
-            <span>Issue advance</span>
-          </Button>
-        </div>
+        <Button size="lg" onClick={openCreateModal}>
+          <Plus className="h-4 w-4" strokeWidth={2.3} />
+          <span>Create advance</span>
+        </Button>
       </div>
 
+      {/* Summary cards — NO outstanding advance balance */}
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
         <StatCard
-          label="Total advances issued"
-          value={formatCurrency(summary.totalDisbursed)}
-          icon={<ArrowUpRight className="h-5 w-5" />}
-        />
-        <StatCard
-          label="Total repaid / deducted"
-          value={formatCurrency(summary.totalRepaid)}
-          icon={<ArrowDownLeft className="h-5 w-5" />}
-        />
-        <StatCard
-          label="Outstanding balance"
-          value={formatCurrency(summary.outstanding)}
+          label="Total advance records"
+          value={counts.totalCount}
           icon={<HandCoins className="h-5 w-5" />}
+        />
+        <StatCard
+          label="Paid advances (eligible for deduction)"
+          value={formatCurrency(counts.paidTotal)}
+          subtitle={`${counts.paidCount} paid`}
+          icon={<CheckCircle2 className="h-5 w-5 text-accent-green" />}
+        />
+        <StatCard
+          label="Not Paid advances"
+          value={counts.notPaidCount}
+          subtitle="Never deducted from salary"
+          icon={<Clock className="h-5 w-5 text-warning-text" />}
         />
       </div>
 
-      {/* Outstanding balances per employee */}
-      <section className="space-y-3">
-        <h2 className="text-lg font-bold text-ink">Active balances by employee</h2>
-        {employeeBalances.length === 0 ? (
-          <EmptyState
-            title="No pending advance balances"
-            description="All issued salary advances have been fully repaid."
-          />
-        ) : (
-          <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3">
-            {employeeBalances.map(({ employee, balance }) => (
-              <div
-                key={employee.id}
-                className="flex flex-col justify-between gap-3 rounded-[14px] border border-border bg-white p-4"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex min-w-0 items-center gap-3">
-                    <Avatar name={employee.fullName} status={employee.status} size="sm" />
-                    <div className="min-w-0">
-                      <p className="truncate font-bold text-ink">
-                        {employee.fullName}
-                      </p>
-                      <p className="text-xs font-semibold text-brand tabular-nums">
-                        {employee.employeeCode}
-                      </p>
-                    </div>
-                  </div>
-                  <StatusBadge label={formatCurrency(balance)} tone="warning" />
-                </div>
+      <InfoBanner>
+        The {appConfig.defaultAdvancePercent}% amount is only a default when
+        creating an advance. Advances are never auto-deducted every month, and
+        only advances marked <strong>Paid</strong> appear in that month&apos;s
+        salary deduction.
+      </InfoBanner>
 
-                <Button
-                  variant="lavender"
-                  size="sm"
-                  fullWidth
-                  onClick={() => openModal('repayment', employee.id)}
-                >
-                  Record repayment
-                </Button>
-              </div>
-            ))}
+      {/* Filters */}
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex items-center gap-2">
+          <Input
+            type="month"
+            aria-label="Filter by salary month"
+            value={monthFilter}
+            onChange={(e) => setMonthFilter(e.target.value)}
+            className="h-11 w-48"
+          />
+          {monthFilter && (
+            <Button variant="ghost" size="sm" onClick={() => setMonthFilter('')}>
+              All months
+            </Button>
+          )}
+        </div>
+
+        <FilterPills<StatusFilter>
+          value={statusFilter}
+          onChange={setStatusFilter}
+          options={[
+            { value: 'all', label: 'All' },
+            { value: 'paid', label: 'Paid' },
+            { value: 'not_paid', label: 'Not Paid' },
+          ]}
+        />
+      </div>
+
+      {/* History Table / List */}
+      {filtered.length === 0 ? (
+        <EmptyState
+          icon={<HandCoins className="h-5 w-5" />}
+          title="No advance records found"
+          description="Create an advance to record a Paid or Not Paid salary advance."
+          action={<Button onClick={openCreateModal}>Create advance</Button>}
+        />
+      ) : (
+        <div className="overflow-hidden rounded-[16px] border border-border bg-white">
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-sm">
+              <thead className="border-b border-border bg-surface-subtle text-xs font-bold uppercase tracking-wider text-ink-muted">
+                <tr>
+                  <th className="px-5 py-3.5">Employee</th>
+                  <th className="px-4 py-3.5">Salary Month</th>
+                  <th className="px-4 py-3.5">15% Default</th>
+                  <th className="px-4 py-3.5">Advance Amount</th>
+                  <th className="px-4 py-3.5">Payment Date</th>
+                  <th className="px-4 py-3.5">Status</th>
+                  <th className="px-5 py-3.5 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border">
+                {filtered.map((adv) => {
+                  const emp = employees.find((e) => e.id === adv.employeeId);
+                  return (
+                    <tr key={adv.id} className="hover:bg-surface-subtle/60">
+                      <td className="whitespace-nowrap px-5 py-3.5">
+                        <div className="flex items-center gap-3">
+                          <Avatar
+                            name={emp?.fullName ?? 'Employee'}
+                            src={emp?.photoUrl}
+                            size="sm"
+                          />
+                          <div>
+                            <p className="font-bold text-ink">
+                              {emp?.fullName ?? 'Employee'}
+                            </p>
+                            <p className="text-xs font-semibold text-brand tabular-nums">
+                              {emp?.employeeCode ?? '—'}
+                            </p>
+                          </div>
+                        </div>
+                      </td>
+                      <td className="whitespace-nowrap px-4 py-3.5 text-ink-secondary">
+                        {formatMonthLabel(adv.salaryMonth)}
+                      </td>
+                      <td className="whitespace-nowrap px-4 py-3.5 text-ink-muted tabular-nums">
+                        {formatCurrency(adv.defaultAmount)}
+                      </td>
+                      <td className="whitespace-nowrap px-4 py-3.5 font-extrabold text-ink tabular-nums">
+                        {formatCurrency(adv.amount)}
+                      </td>
+                      <td className="whitespace-nowrap px-4 py-3.5 text-ink-secondary tabular-nums">
+                        {adv.status === 'paid' && adv.paymentDate
+                          ? formatShortDate(adv.paymentDate)
+                          : '—'}
+                      </td>
+                      <td className="whitespace-nowrap px-4 py-3.5">
+                        <StatusBadge
+                          label={adv.status === 'paid' ? 'Paid' : 'Not Paid'}
+                          tone={adv.status === 'paid' ? 'success' : 'danger'}
+                        />
+                      </td>
+                      <td className="whitespace-nowrap px-5 py-3.5">
+                        <div className="flex justify-end gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => openEditModal(adv)}
+                            aria-label="Edit advance"
+                            className="inline-flex h-8 w-8 items-center justify-center rounded-[10px] bg-lavender-muted text-ink-secondary hover:bg-lavender hover:text-brand"
+                          >
+                            <Pencil className="h-4 w-4" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setDeletingAdvance(adv)}
+                            aria-label="Delete advance"
+                            className="inline-flex h-8 w-8 items-center justify-center rounded-[10px] bg-lavender-muted text-ink-secondary hover:bg-danger-bg hover:text-danger-text"
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
           </div>
-        )}
-      </section>
-
-      {/* Ledger */}
-      <section className="space-y-3">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <h2 className="text-lg font-bold text-ink">Advance & repayment ledger</h2>
-          <FilterPills<TxFilter>
-            value={filter}
-            onChange={setFilter}
-            options={[
-              { value: 'all', label: 'All' },
-              { value: 'advance', label: 'Advances' },
-              { value: 'repayment', label: 'Repayments' },
-            ]}
-          />
         </div>
+      )}
 
-        <div className="space-y-2.5">
-          {filteredTx.map((tx) => {
-            const emp = employees.find((e) => e.id === tx.employeeId);
-            const isAdvance = tx.type === 'advance';
-            return (
-              <div
-                key={tx.id}
-                className="flex items-center justify-between gap-3 rounded-[14px] border border-border bg-white p-4"
-              >
-                <div className="flex min-w-0 items-center gap-3">
-                  <span
-                    className={`inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-[12px] ${
-                      isAdvance
-                        ? 'bg-warning-bg text-warning-text'
-                        : 'bg-success-bg text-success-text'
-                    }`}
-                  >
-                    {isAdvance ? (
-                      <ArrowUpRight className="h-5 w-5" />
-                    ) : (
-                      <ArrowDownLeft className="h-5 w-5" />
-                    )}
-                  </span>
-                  <div className="min-w-0">
-                    <p className="truncate text-[15px] font-bold text-ink">
-                      {emp?.fullName ?? 'Employee'}{' '}
-                      <span className="text-xs font-semibold text-brand tabular-nums">
-                        ({emp?.employeeCode ?? '—'})
-                      </span>
-                    </p>
-                    <p className="truncate text-sm text-ink-secondary">
-                      {formatShortDate(tx.date)} · {formatPaymentMethod(tx.method)}
-                      {tx.reason ? ` · ${tx.reason}` : ''}
-                    </p>
-                  </div>
-                </div>
-
-                <div className="shrink-0 text-right">
-                  <p
-                    className={`text-sm font-extrabold tabular-nums ${
-                      isAdvance ? 'text-warning-text' : 'text-success-text'
-                    }`}
-                  >
-                    {isAdvance ? '+' : '−'}
-                    {formatCurrency(tx.amount)}
-                  </p>
-                  <p className="text-[11px] font-semibold uppercase text-ink-muted">
-                    {tx.type}
-                  </p>
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      </section>
-
+      {/* Create / Edit Advance Modal */}
       <Modal
         open={modalOpen}
         onClose={() => setModalOpen(false)}
-        title={txType === 'advance' ? 'Issue salary advance' : 'Record repayment'}
-        subtitle="Preview transaction entry"
+        title={editingAdvance ? 'Edit advance' : 'Create advance'}
+        subtitle={`Auto-calculated default is ${appConfig.defaultAdvancePercent}% of fixed monthly salary.`}
+        maxWidthClass="max-w-xl"
+        footer={
+          <div className="flex justify-end gap-2">
+            <Button variant="outline" onClick={() => setModalOpen(false)}>
+              Cancel
+            </Button>
+            <Button type="submit" form="advance-form">
+              {editingAdvance ? 'Save changes' : 'Save advance'}
+            </Button>
+          </div>
+        }
       >
-        <form onSubmit={handleSubmit} className="space-y-4" noValidate>
+        <form id="advance-form" onSubmit={handleSubmit} className="space-y-4">
           <PreviewModeNotice compact />
-          {error && (
+          {formError && (
             <p
               role="alert"
               className="rounded-[12px] bg-danger-bg px-3.5 py-2.5 text-sm font-medium text-danger-text"
             >
-              {error}
+              {formError}
             </p>
           )}
 
-          <Field label="Employee" htmlFor="adv-emp" required>
-            <Select
-              id="adv-emp"
-              value={employeeId}
-              onChange={(e) => setEmployeeId(e.target.value)}
-            >
-              {employees.map((emp) => (
-                <option key={emp.id} value={emp.id}>
-                  {emp.fullName} ({emp.employeeCode})
-                </option>
-              ))}
-            </Select>
-          </Field>
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <Field label="Employee" htmlFor="adv-emp" required>
+              <Select
+                id="adv-emp"
+                value={employeeId}
+                onChange={(e) => handleEmployeeChange(e.target.value)}
+                disabled={Boolean(editingAdvance)}
+              >
+                {employees.map((emp) => (
+                  <option key={emp.id} value={emp.id}>
+                    {emp.fullName} ({emp.employeeCode})
+                  </option>
+                ))}
+              </Select>
+            </Field>
+
+            <Field label="Salary month" htmlFor="adv-month" required>
+              <Input
+                id="adv-month"
+                type="month"
+                value={salaryMonth}
+                onChange={(e) => setSalaryMonth(e.target.value)}
+              />
+            </Field>
+          </div>
+
+          {selectedEmployee && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-[12px] bg-lavender px-4 py-3 text-sm">
+              <div>
+                <p className="text-xs font-semibold text-lavender-text">
+                  Fixed monthly salary
+                </p>
+                <p className="font-extrabold text-ink tabular-nums">
+                  {formatCurrency(selectedEmployee.monthlySalary)}
+                </p>
+              </div>
+              <div className="text-right">
+                <p className="text-xs font-semibold text-lavender-text">
+                  Default {appConfig.defaultAdvancePercent}% advance
+                </p>
+                <p className="font-extrabold text-brand tabular-nums">
+                  {formatCurrency(defaultAmount)}
+                </p>
+              </div>
+            </div>
+          )}
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <Field
-              label={`Amount (${appConfig.currencySymbol})`}
+              label={`Advance amount (${appConfig.currencySymbol})`}
               htmlFor="adv-amount"
               required
+              hint="You can manually edit the 15% default amount."
             >
               <Input
                 id="adv-amount"
@@ -314,49 +421,81 @@ export function AdvancesPage() {
                 onChange={(e) => setAmount(e.target.value)}
               />
             </Field>
-            <Field label="Date" htmlFor="adv-date" required>
-              <Input
-                id="adv-date"
-                type="date"
-                value={date}
-                onChange={(e) => setDate(e.target.value)}
-              />
+
+            <Field label="Payment status" htmlFor="adv-status" required>
+              <Select
+                id="adv-status"
+                value={status}
+                onChange={(e) =>
+                  setStatus(e.target.value as AdvancePaymentStatus)
+                }
+              >
+                <option value="paid">Paid</option>
+                <option value="not_paid">Not Paid</option>
+              </Select>
             </Field>
           </div>
 
-          <Field label="Payment method" htmlFor="adv-method">
-            <Select
-              id="adv-method"
-              value={method}
-              onChange={(e) => setMethod(e.target.value as PaymentMethod)}
+          {status === 'paid' ? (
+            <Field
+              label="Exact advance payment date"
+              htmlFor="adv-date"
+              required
+              hint="Shown on the employee's monthly payslip when deducted."
             >
-              <option value="bank_transfer">Bank transfer</option>
-              <option value="upi">UPI</option>
-              <option value="cash">Cash</option>
-              <option value="cheque">Cheque</option>
-            </Select>
-          </Field>
+              <Input
+                id="adv-date"
+                type="date"
+                value={paymentDate}
+                onChange={(e) => setPaymentDate(e.target.value)}
+              />
+            </Field>
+          ) : (
+            <div className="rounded-[12px] bg-warning-bg px-3.5 py-2.5 text-xs font-semibold text-warning-text">
+              Status is Not Paid: this advance will NOT be deducted from salary.
+            </div>
+          )}
 
-          <Field label="Reason / note" htmlFor="adv-reason">
-            <Input
-              id="adv-reason"
-              value={reason}
-              onChange={(e) => setReason(e.target.value)}
-              placeholder="Optional note"
+          <Field label="Notes (optional)" htmlFor="adv-notes">
+            <Textarea
+              id="adv-notes"
+              value={notes}
+              onChange={(e) => setNotes(e.target.value)}
+              placeholder="Optional remarks"
             />
           </Field>
+        </form>
+      </Modal>
 
-          <div className="flex justify-end gap-2 border-t border-border pt-4">
-            <Button variant="outline" onClick={() => setModalOpen(false)}>
+      {/* Delete confirmation */}
+      <Modal
+        open={Boolean(deletingAdvance)}
+        onClose={() => setDeletingAdvance(null)}
+        title="Delete advance record?"
+        maxWidthClass="max-w-md"
+      >
+        <div className="space-y-4">
+          <p className="text-sm text-ink-secondary">
+            Remove this advance entry from the preview session?
+          </p>
+          <div className="flex justify-end gap-2">
+            <Button
+              variant="outline"
+              onClick={() => setDeletingAdvance(null)}
+            >
               Cancel
             </Button>
-            <Button type="submit">
-              {txType === 'advance'
-                ? 'Issue advance (preview)'
-                : 'Record repayment (preview)'}
+            <Button
+              variant="danger"
+              onClick={() => {
+                if (deletingAdvance) deleteAdvance(deletingAdvance.id);
+                setDeletingAdvance(null);
+              }}
+            >
+              Delete
             </Button>
           </div>
-        </form>
+        </div>
       </Modal>
     </div>
   );
