@@ -1,42 +1,43 @@
 import React, { useState } from 'react';
 import { AlertCircle, Eye, EyeOff, Lock } from 'lucide-react';
-import { useNavigate } from 'react-router-dom';
+import { Navigate, useNavigate } from 'react-router-dom';
 import { appConfig } from '../config/appConfig';
 import { usePreviewStore } from '../context/PreviewStoreContext';
+import { ApiError } from '../services/apiClient';
 import { AppLogo } from '../components/ui/AppLogo';
 import { Button } from '../components/ui/Button';
 import { Field, Input } from '../components/ui/Field';
 import { Modal } from '../components/ui/Modal';
 
 export function LoginPage() {
-  const { signInPreview, settings } = usePreviewStore();
+  const { signIn, session, isAuthChecking, settings } = usePreviewStore();
   const navigate = useNavigate();
 
-  const [email, setEmail] = useState(
-    settings.ownerEmail || appConfig.ownerEmailPlaceholder,
-  );
-  const [password, setPassword] = useState('admin-preview-123');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<{
     email?: string;
     password?: string;
   }>({});
   const [forgotOpen, setForgotOpen] = useState(false);
-  const [resetEmail, setResetEmail] = useState('');
-  const [resetMessage, setResetMessage] = useState<string | null>(null);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  if (!isAuthChecking && session.authenticated) {
+    return <Navigate to="/" replace />;
+  }
+
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const nextErrors: { email?: string; password?: string } = {};
+    if (submitting) return;
 
+    const nextErrors: { email?: string; password?: string } = {};
     if (!email.trim()) {
-      nextErrors.email = 'Please enter your admin email or username.';
+      nextErrors.email = 'Please enter your admin email.';
     }
     if (!password.trim()) {
       nextErrors.password = 'Please enter your password.';
-    } else if (password.trim().length < 6) {
-      nextErrors.password = 'Password must be at least 6 characters.';
     }
 
     setFieldErrors(nextErrors);
@@ -44,26 +45,19 @@ export function LoginPage() {
 
     if (Object.keys(nextErrors).length > 0) return;
 
-    signInPreview(email);
-    navigate('/');
-  };
-
-  const handlePreviewIncorrectPassword = () => {
-    setFieldErrors({});
-    setFormError(
-      'Incorrect email or password. Please verify your admin credentials and try again. (Preview error state)',
-    );
-  };
-
-  const handleForgotSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!resetEmail.trim() || !resetEmail.includes('@')) {
-      setResetMessage('Please enter a valid admin email address.');
-      return;
+    setSubmitting(true);
+    try {
+      await signIn(email.trim(), password);
+      navigate('/', { replace: true });
+    } catch (err) {
+      setFormError(
+        err instanceof ApiError
+          ? err.message
+          : 'Unable to sign in. Please try again.',
+      );
+    } finally {
+      setSubmitting(false);
     }
-    setResetMessage(
-      'Frontend Preview: Password recovery will be enabled when the backend is connected.',
-    );
   };
 
   return (
@@ -87,7 +81,6 @@ export function LoginPage() {
 
       <main className="mx-auto flex w-full max-w-[460px] flex-1 flex-col px-5 pb-10 pt-2 lg:max-w-5xl lg:justify-center lg:px-8 lg:pb-16">
         <div className="grid grid-cols-1 gap-5 lg:grid-cols-12 lg:items-stretch lg:gap-8">
-          {/* Official Brand Hero Card */}
           <section className="login-hero-surface flex flex-col justify-between rounded-[22px] p-6 text-white lg:col-span-6 lg:p-10">
             <div>
               <div className="inline-flex items-center gap-3">
@@ -130,7 +123,6 @@ export function LoginPage() {
             </div>
           </section>
 
-          {/* Login form card */}
           <section className="rounded-[22px] border border-border bg-white p-6 shadow-[0_1px_2px_rgba(15,27,45,0.04)] lg:col-span-6 lg:flex lg:flex-col lg:justify-center lg:p-10">
             <div>
               <h2 className="text-[28px] font-extrabold tracking-tight text-ink">
@@ -153,13 +145,13 @@ export function LoginPage() {
 
             <form onSubmit={handleSubmit} className="mt-6 space-y-4" noValidate>
               <Field
-                label="Email or username"
+                label="Admin email"
                 htmlFor="login-email"
                 error={fieldErrors.email}
               >
                 <Input
                   id="login-email"
-                  type="text"
+                  type="email"
                   autoComplete="username"
                   value={email}
                   onChange={(e) => {
@@ -212,8 +204,8 @@ export function LoginPage() {
               </Field>
 
               <div className="space-y-3 pt-2">
-                <Button type="submit" size="lg" fullWidth>
-                  Sign in
+                <Button type="submit" size="lg" fullWidth disabled={submitting}>
+                  {submitting ? 'Signing in...' : 'Sign in'}
                 </Button>
 
                 <Button
@@ -221,31 +213,12 @@ export function LoginPage() {
                   variant="outline"
                   size="lg"
                   fullWidth
-                  onClick={() => {
-                    setResetEmail(email);
-                    setResetMessage(null);
-                    setForgotOpen(true);
-                  }}
+                  onClick={() => setForgotOpen(true)}
                 >
                   Forgot password?
                 </Button>
-
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="lg"
-                  fullWidth
-                  onClick={handlePreviewIncorrectPassword}
-                >
-                  Preview an incorrect password
-                </Button>
               </div>
             </form>
-
-            <p className="mt-5 rounded-[12px] bg-lavender-muted px-3.5 py-2.5 text-center text-xs text-ink-secondary">
-              <strong className="font-semibold text-ink">Frontend Preview:</strong>{' '}
-              Authentication will be enforced once Node.js &amp; SQLite are connected.
-            </p>
           </section>
         </div>
 
@@ -258,32 +231,18 @@ export function LoginPage() {
         open={forgotOpen}
         onClose={() => setForgotOpen(false)}
         title="Forgot password"
-        subtitle="Admin account recovery (preview)"
+        subtitle="Administrator recovery"
       >
-        <form onSubmit={handleForgotSubmit} className="space-y-4">
-          <Field label="Admin email" htmlFor="reset-email">
-            <Input
-              id="reset-email"
-              type="email"
-              value={resetEmail}
-              onChange={(e) => setResetEmail(e.target.value)}
-              placeholder={appConfig.ownerEmailPlaceholder}
-            />
-          </Field>
-
-          {resetMessage && (
-            <div className="rounded-[12px] bg-lavender px-3.5 py-3 text-sm text-ink">
-              {resetMessage}
-            </div>
-          )}
-
-          <div className="flex justify-end gap-2 pt-1">
-            <Button variant="outline" onClick={() => setForgotOpen(false)}>
-              Close
-            </Button>
-            <Button type="submit">Preview reset request</Button>
+        <div className="space-y-4">
+          <p className="text-sm text-ink-secondary">
+            Only one authorised administrator exists for this workspace. If you
+            need to reset the password, update it via the backend CLI seed or
+            contact your system maintainer.
+          </p>
+          <div className="flex justify-end">
+            <Button onClick={() => setForgotOpen(false)}>Close</Button>
           </div>
-        </form>
+        </div>
       </Modal>
     </div>
   );

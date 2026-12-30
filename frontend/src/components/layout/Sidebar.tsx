@@ -9,8 +9,8 @@ export function Sidebar() {
   const { signOut, settings } = usePreviewStore();
   const navigate = useNavigate();
 
-  const handleSignOut = () => {
-    signOut();
+  const handleSignOut = async () => {
+    await signOut();
     navigate('/login');
   };
 

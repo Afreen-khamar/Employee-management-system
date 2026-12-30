@@ -13,7 +13,7 @@ import {
 } from '../utils/format';
 import { Avatar } from '../components/ui/Avatar';
 import { Button } from '../components/ui/Button';
-import { EmptyState, PreviewModeNotice } from '../components/ui/EmptyState';
+import { EmptyState } from '../components/ui/EmptyState';
 import { Field, Input, Select } from '../components/ui/Field';
 import { FilterPills } from '../components/ui/FilterPills';
 import { InfoBanner } from '../components/ui/InfoBanner';
@@ -67,6 +67,8 @@ export function AttendancePage() {
     date: string;
     draft: DraftEntry;
   } | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
 
   const activeEmployees = useMemo(
     () => employees.filter((e) => e.status === 'active'),
@@ -202,7 +204,10 @@ export function AttendancePage() {
         ? monthlyTotals
         : employeeCounts;
 
-  const handleSaveBatch = () => {
+  const handleSaveBatch = async () => {
+    if (saving) return;
+    setSaving(true);
+    setSaveError(null);
     const items = activeEmployees.map((emp) => {
       const d = drafts[emp.id] ?? {
         status: 'present' as AttendanceStatus,
@@ -225,8 +230,16 @@ export function AttendancePage() {
         note: d.note.trim() || undefined,
       };
     });
-    saveAttendanceBatch(items);
-    setMarkOpen(false);
+    try {
+      await saveAttendanceBatch(items);
+      setMarkOpen(false);
+    } catch (err) {
+      setSaveError(
+        err instanceof Error ? err.message : 'Failed to save attendance.',
+      );
+    } finally {
+      setSaving(false);
+    }
   };
 
   const setAllStatus = (status: AttendanceStatus) => {
@@ -261,27 +274,37 @@ export function AttendancePage() {
     });
   };
 
-  const handleSaveSingle = () => {
-    if (!singleEdit) return;
-    saveAttendanceBatch([
-      {
-        employeeId: singleEdit.employeeId,
-        date: singleEdit.date,
-        status: singleEdit.draft.status,
-        checkIn:
-          singleEdit.draft.status === 'present' ||
-          singleEdit.draft.status === 'half_day'
-            ? singleEdit.draft.checkIn
-            : undefined,
-        checkOut:
-          singleEdit.draft.status === 'present' ||
-          singleEdit.draft.status === 'half_day'
-            ? singleEdit.draft.checkOut
-            : undefined,
-        note: singleEdit.draft.note.trim() || undefined,
-      },
-    ]);
-    setSingleEdit(null);
+  const handleSaveSingle = async () => {
+    if (!singleEdit || saving) return;
+    setSaving(true);
+    setSaveError(null);
+    try {
+      await saveAttendanceBatch([
+        {
+          employeeId: singleEdit.employeeId,
+          date: singleEdit.date,
+          status: singleEdit.draft.status,
+          checkIn:
+            singleEdit.draft.status === 'present' ||
+            singleEdit.draft.status === 'half_day'
+              ? singleEdit.draft.checkIn
+              : undefined,
+          checkOut:
+            singleEdit.draft.status === 'present' ||
+            singleEdit.draft.status === 'half_day'
+              ? singleEdit.draft.checkOut
+              : undefined,
+          note: singleEdit.draft.note.trim() || undefined,
+        },
+      ]);
+      setSingleEdit(null);
+    } catch (err) {
+      setSaveError(
+        err instanceof Error ? err.message : 'Failed to save attendance entry.',
+      );
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -641,7 +664,14 @@ export function AttendancePage() {
         }
       >
         <div className="space-y-4">
-          <PreviewModeNotice compact />
+          {saveError && (
+            <p
+              role="alert"
+              className="rounded-[12px] bg-danger-bg px-3.5 py-2.5 text-sm font-medium text-danger-text"
+            >
+              {saveError}
+            </p>
+          )}
 
           <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="text-xs font-semibold uppercase tracking-wide text-ink-muted">

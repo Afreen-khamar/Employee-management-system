@@ -16,8 +16,9 @@ export interface Employee {
   salaryStartDay: number;
   /** Fixed monthly salary in INR */
   monthlySalary: number;
-  /** Optional profile photo (data URL in preview mode; file URL/path once backend is connected) */
+  /** Optional profile photo (Cloudinary URL once uploaded) */
   photoUrl?: string;
+  photoPublicId?: string;
   address?: string;
   emergencyContact?: string;
   notes?: string;
@@ -110,6 +111,7 @@ export interface AdvanceRecord {
   /** Exact date on which the advance was paid */
   paymentDate?: string; // YYYY-MM-DD
   status: AdvancePaymentStatus;
+  deductedInPayrollId?: string | null;
   notes?: string;
   createdAt: string;
   updatedAt: string;
@@ -177,6 +179,7 @@ export interface WorkspaceSettings {
   appDisplayName: string;
   tagline: string;
   logoUrl: string;
+  logoPublicId?: string | null;
   companyAddress: string;
   companyPhone: string;
   ownerDisplayName: string;

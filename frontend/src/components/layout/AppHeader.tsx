@@ -48,11 +48,11 @@ export function AppHeader({ showBack = false, backTo }: AppHeaderProps) {
         </div>
 
         <div className="hidden lg:flex lg:items-center lg:gap-2.5">
-          <span className="inline-flex items-center rounded-full bg-warning-bg px-2.5 py-1 text-[11px] font-bold text-warning-text">
-            Frontend Preview
+          <span className="inline-flex items-center rounded-full bg-success-bg px-2.5 py-1 text-[11px] font-bold text-success-text">
+            {settings.appDisplayName}
           </span>
-          <span className="text-xs text-ink-muted">
-            In-memory preview data · Backend &amp; SQLite will connect later
+          <span className="text-xs italic text-ink-muted">
+            {settings.tagline}
           </span>
         </div>
       </div>

@@ -42,8 +42,8 @@ export function MorePage() {
   const { signOut, settings } = usePreviewStore();
   const navigate = useNavigate();
 
-  const handleSignOut = () => {
-    signOut();
+  const handleSignOut = async () => {
+    await signOut();
     navigate('/login');
   };
 

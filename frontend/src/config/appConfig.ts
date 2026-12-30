@@ -32,12 +32,12 @@ export const appConfig = {
   currencyCode: 'INR',
   currencySymbol: '₹',
   currencyLocale: 'en-IN',
-  /** Future backend API base URL (Node.js + Express + SQLite phase) */
-  apiBaseUrl: import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:4000/api',
+  /** Backend API base URL (Node.js + Express + MongoDB Atlas) */
+  apiBaseUrl: import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:5000/api',
   /** Current runtime mode */
-  dataMode: 'preview' as 'preview' | 'api',
+  dataMode: 'api' as 'preview' | 'api',
   /** App version label */
-  version: '0.2.0-preview',
+  version: '1.0.0',
 } as const;
 
 export type AppConfig = typeof appConfig;

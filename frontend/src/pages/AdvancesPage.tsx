@@ -61,6 +61,7 @@ export function AdvancesPage() {
   const [paymentDate, setPaymentDate] = useState(referenceDate);
   const [notes, setNotes] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
 
   const filtered = useMemo(() => {
     return advances
@@ -121,8 +122,9 @@ export function AdvancesPage() {
     }
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitting) return;
     if (!employeeId) {
       setFormError('Select an employee.');
       return;
@@ -151,12 +153,22 @@ export function AdvancesPage() {
       notes,
     };
 
-    if (editingAdvance) {
-      updateAdvance(editingAdvance.id, payload);
-    } else {
-      addAdvance(payload);
+    setSubmitting(true);
+    setFormError(null);
+    try {
+      if (editingAdvance) {
+        await updateAdvance(editingAdvance.id, payload);
+      } else {
+        await addAdvance(payload);
+      }
+      setModalOpen(false);
+    } catch (err) {
+      setFormError(
+        err instanceof Error ? err.message : 'Failed to save advance.',
+      );
+    } finally {
+      setSubmitting(false);
     }
-    setModalOpen(false);
   };
 
   const selectedEmployee = employees.find((e) => e.id === employeeId);

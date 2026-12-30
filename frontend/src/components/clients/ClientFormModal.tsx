@@ -2,14 +2,13 @@ import React, { useEffect, useState } from 'react';
 import type { Client, ClientFormInput } from '../../types';
 import { todayIsoDate } from '../../utils/format';
 import { Button } from '../ui/Button';
-import { PreviewModeNotice } from '../ui/EmptyState';
 import { Field, Input, Textarea } from '../ui/Field';
 import { Modal } from '../ui/Modal';
 
 interface ClientFormModalProps {
   open: boolean;
   onClose: () => void;
-  onSave: (input: ClientFormInput) => void;
+  onSave: (input: ClientFormInput) => Promise<void> | void;
   clientCode: string;
   initialClient?: Client | null;
 }
@@ -32,10 +31,14 @@ export function ClientFormModal({
   const [startDate, setStartDate] = useState(todayIsoDate());
   const [notes, setNotes] = useState('');
   const [errors, setErrors] = useState<FormErrors>({});
+  const [submitting, setSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!open) return;
     setErrors({});
+    setSubmitError(null);
+    setSubmitting(false);
     if (initialClient) {
       setFullName(initialClient.fullName);
       setPhone(initialClient.phone);
@@ -74,21 +77,32 @@ export function ClientFormModal({
     return next;
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitting) return;
     const nextErrors = validate();
     setErrors(nextErrors);
+    setSubmitError(null);
     if (Object.keys(nextErrors).length > 0) return;
 
-    onSave({
-      fullName: fullName.trim(),
-      phone: phone.trim(),
-      address: address.trim(),
-      serviceRequired: serviceRequired.trim(),
-      startDate,
-      notes: notes.trim() || undefined,
-    });
-    onClose();
+    setSubmitting(true);
+    try {
+      await onSave({
+        fullName: fullName.trim(),
+        phone: phone.trim(),
+        address: address.trim(),
+        serviceRequired: serviceRequired.trim(),
+        startDate,
+        notes: notes.trim() || undefined,
+      });
+      onClose();
+    } catch (err) {
+      setSubmitError(
+        err instanceof Error ? err.message : 'Failed to save client.',
+      );
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -104,17 +118,28 @@ export function ClientFormModal({
       maxWidthClass="max-w-xl"
       footer={
         <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-          <Button variant="outline" onClick={onClose}>
+          <Button variant="outline" onClick={onClose} disabled={submitting}>
             Cancel
           </Button>
-          <Button type="submit" form="client-form">
-            {isEditing ? 'Save changes' : 'Add client'}
+          <Button type="submit" form="client-form" disabled={submitting}>
+            {submitting
+              ? 'Saving...'
+              : isEditing
+                ? 'Save changes'
+                : 'Add client'}
           </Button>
         </div>
       }
     >
       <form id="client-form" onSubmit={handleSubmit} className="space-y-4" noValidate>
-        <PreviewModeNotice compact />
+        {submitError && (
+          <p
+            role="alert"
+            className="rounded-[12px] bg-danger-bg px-3.5 py-2.5 text-sm font-medium text-danger-text"
+          >
+            {submitError}
+          </p>
+        )}
 
         <div className="flex items-center justify-between rounded-[12px] border border-brand/20 bg-lavender px-4 py-3">
           <div>

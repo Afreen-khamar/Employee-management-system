@@ -66,6 +66,8 @@ export function ClientDetailPage() {
 
   // Complete client state
   const [completionDate, setCompletionDate] = useState(referenceDate);
+  const [actionBusy, setActionBusy] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   const clientAssignments = useMemo(() => {
     if (!client) return [];
@@ -118,8 +120,9 @@ export function ClientDetailPage() {
     );
   };
 
-  const handleAssignSubmit = (e: React.FormEvent) => {
+  const handleAssignSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (actionBusy) return;
     if (selectedEmpIds.length === 0) {
       setAssignError('Select at least one employee to assign.');
       return;
@@ -128,21 +131,30 @@ export function ClientDetailPage() {
       setAssignError('Start date is required.');
       return;
     }
-    assignEmployeesToClient(
-      client.id,
-      selectedEmpIds,
-      assignStartDate,
-      assignRoleNote,
-    );
-    setAssignOpen(false);
-    setSelectedEmpIds([]);
-    setAssignRoleNote('');
+    setActionBusy(true);
     setAssignError(null);
+    try {
+      await assignEmployeesToClient(
+        client.id,
+        selectedEmpIds,
+        assignStartDate,
+        assignRoleNote,
+      );
+      setAssignOpen(false);
+      setSelectedEmpIds([]);
+      setAssignRoleNote('');
+    } catch (err) {
+      setAssignError(
+        err instanceof Error ? err.message : 'Failed to assign staff.',
+      );
+    } finally {
+      setActionBusy(false);
+    }
   };
 
-  const handleReplaceSubmit = (e: React.FormEvent) => {
+  const handleReplaceSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!replacingAssignment) return;
+    if (!replacingAssignment || actionBusy) return;
     if (!replacementEmpId) {
       setReplaceError('Select a replacement employee.');
       return;
@@ -151,30 +163,60 @@ export function ClientDetailPage() {
       setReplaceError('Replacement date is required.');
       return;
     }
-    replaceStaffAssignment(
-      replacingAssignment.id,
-      replacementEmpId,
-      replacedDate,
-      replacementReason,
-    );
-    setReplacingAssignment(null);
-    setReplacementEmpId('');
-    setReplacementReason('');
+    setActionBusy(true);
     setReplaceError(null);
+    try {
+      await replaceStaffAssignment(
+        replacingAssignment.id,
+        replacementEmpId,
+        replacedDate,
+        replacementReason,
+      );
+      setReplacingAssignment(null);
+      setReplacementEmpId('');
+      setReplacementReason('');
+    } catch (err) {
+      setReplaceError(
+        err instanceof Error ? err.message : 'Failed to replace staff.',
+      );
+    } finally {
+      setActionBusy(false);
+    }
   };
 
-  const handleRemoveSubmit = (e: React.FormEvent) => {
+  const handleRemoveSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!removingAssignment) return;
-    removeStaffAssignment(removingAssignment.id, removeDate, removeReason);
-    setRemovingAssignment(null);
-    setRemoveReason('');
+    if (!removingAssignment || actionBusy) return;
+    setActionBusy(true);
+    setActionError(null);
+    try {
+      await removeStaffAssignment(removingAssignment.id, removeDate, removeReason);
+      setRemovingAssignment(null);
+      setRemoveReason('');
+    } catch (err) {
+      setActionError(
+        err instanceof Error ? err.message : 'Failed to remove staff.',
+      );
+    } finally {
+      setActionBusy(false);
+    }
   };
 
-  const handleCompleteSubmit = (e: React.FormEvent) => {
+  const handleCompleteSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    completeClient(client.id, completionDate || referenceDate);
-    setCompleteOpen(false);
+    if (actionBusy) return;
+    setActionBusy(true);
+    setActionError(null);
+    try {
+      await completeClient(client.id, completionDate || referenceDate);
+      setCompleteOpen(false);
+    } catch (err) {
+      setActionError(
+        err instanceof Error ? err.message : 'Failed to complete client.',
+      );
+    } finally {
+      setActionBusy(false);
+    }
   };
 
   const isCompleted = client.status === 'completed';
@@ -254,6 +296,15 @@ export function ClientDetailPage() {
             <span>{client.address}</span>
           </div>
         </div>
+
+        {actionError && (
+          <p
+            role="alert"
+            className="mt-4 rounded-[12px] bg-danger-bg px-3.5 py-2.5 text-sm font-medium text-danger-text"
+          >
+            {actionError}
+          </p>
+        )}
 
         {client.notes && (
           <p className="mt-4 rounded-[12px] bg-lavender-muted px-3.5 py-2.5 text-sm text-ink-secondary">
@@ -474,7 +525,9 @@ export function ClientDetailPage() {
         onClose={() => setEditOpen(false)}
         clientCode={client.clientCode}
         initialClient={client}
-        onSave={(input) => updateClient(client.id, input)}
+        onSave={async (input) => {
+          await updateClient(client.id, input);
+        }}
       />
 
       {/* Assign Multiple Employees Modal */}

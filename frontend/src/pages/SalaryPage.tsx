@@ -71,6 +71,7 @@ export function SalaryPage() {
   const [reference, setReference] = useState('');
   const [note, setNote] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
 
   // Payslip Modal
   const [payslipTarget, setPayslipTarget] = useState<{
@@ -206,9 +207,9 @@ export function SalaryPage() {
     return computeNetSalary(editingEmp.monthlySalary, liveDeductions);
   }, [editingEmp, liveDeductions]);
 
-  const handleSave = (e: React.FormEvent, openPayslipAfter = false) => {
+  const handleSave = async (e: React.FormEvent, openPayslipAfter = false) => {
     e.preventDefault();
-    if (!editingEmp) return;
+    if (!editingEmp || submitting) return;
 
     if (liveCalc.totalDeductions > editingEmp.monthlySalary) {
       setFormError(
@@ -229,25 +230,35 @@ export function SalaryPage() {
       return;
     }
 
-    const saved = savePayrollRecord({
-      employeeId: editingEmp.id,
-      salaryMonth,
-      baseSalary: editingEmp.monthlySalary,
-      deductions: liveDeductions,
-      deductedAdvanceIds: liveDeductions.advance ? deductedAdvIds : [],
-      advancePaymentDate: liveDeductions.advance ? advPaymentDate : undefined,
-      amountPaid: paidNum,
-      paymentDate: paidNum > 0 ? paymentDate : undefined,
-      paymentMethod: paidNum > 0 ? paymentMethod : undefined,
-      reference,
-      note,
-    });
+    setSubmitting(true);
+    setFormError(null);
+    try {
+      const saved = await savePayrollRecord({
+        employeeId: editingEmp.id,
+        salaryMonth,
+        baseSalary: editingEmp.monthlySalary,
+        deductions: liveDeductions,
+        deductedAdvanceIds: liveDeductions.advance ? deductedAdvIds : [],
+        advancePaymentDate: liveDeductions.advance ? advPaymentDate : undefined,
+        amountPaid: paidNum,
+        paymentDate: paidNum > 0 ? paymentDate : undefined,
+        paymentMethod: paidNum > 0 ? paymentMethod : undefined,
+        reference,
+        note,
+      });
 
-    const empRef = editingEmp;
-    setEditingEmp(null);
+      const empRef = editingEmp;
+      setEditingEmp(null);
 
-    if (openPayslipAfter) {
-      setPayslipTarget({ employee: empRef, record: saved });
+      if (openPayslipAfter) {
+        setPayslipTarget({ employee: empRef, record: saved });
+      }
+    } catch (err) {
+      setFormError(
+        err instanceof Error ? err.message : 'Failed to save payroll record.',
+      );
+    } finally {
+      setSubmitting(false);
     }
   };
 

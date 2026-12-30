@@ -1,11 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Trash2, Upload } from 'lucide-react';
 import { appConfig } from '../../config/appConfig';
+import { ApiError } from '../../services/apiClient';
+import { backendService } from '../../services/backendService';
 import type { Employee, EmployeeFormInput, EmployeeStatus } from '../../types';
 import { todayIsoDate } from '../../utils/format';
 import { Avatar } from '../ui/Avatar';
 import { Button } from '../ui/Button';
-import { PreviewModeNotice } from '../ui/EmptyState';
 import { Field, Input, Select, Textarea } from '../ui/Field';
 import { Modal } from '../ui/Modal';
 
@@ -16,8 +17,7 @@ const MAX_PHOTO_SIZE_BYTES = 2 * 1024 * 1024; // 2 MB
 interface EmployeeFormModalProps {
   open: boolean;
   onClose: () => void;
-  onSave: (input: EmployeeFormInput) => void;
-  /** Displayed as read-only preview ID (auto-generated EMP-0001 format) */
+  onSave: (input: EmployeeFormInput) => Promise<void> | void;
   employeeCode: string;
   initialEmployee?: Employee | null;
   defaultSalaryStartDay?: number;
@@ -44,7 +44,11 @@ export function EmployeeFormModal({
   const [salaryStartDay, setSalaryStartDay] = useState(String(defaultSalaryStartDay));
   const [monthlySalary, setMonthlySalary] = useState('');
   const [photoUrl, setPhotoUrl] = useState('');
+  const [photoPublicId, setPhotoPublicId] = useState('');
+  const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const [photoError, setPhotoError] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
   const [address, setAddress] = useState('');
   const [emergencyContact, setEmergencyContact] = useState('');
   const [notes, setNotes] = useState('');
@@ -55,6 +59,9 @@ export function EmployeeFormModal({
     if (!open) return;
     setErrors({});
     setPhotoError(null);
+    setSubmitError(null);
+    setSubmitting(false);
+    setUploadingPhoto(false);
     if (fileInputRef.current) fileInputRef.current.value = '';
     if (initialEmployee) {
       setFullName(initialEmployee.fullName);
@@ -66,6 +73,7 @@ export function EmployeeFormModal({
       setSalaryStartDay(String(initialEmployee.salaryStartDay));
       setMonthlySalary(String(initialEmployee.monthlySalary));
       setPhotoUrl(initialEmployee.photoUrl ?? '');
+      setPhotoPublicId(initialEmployee.photoPublicId ?? '');
       setAddress(initialEmployee.address ?? '');
       setEmergencyContact(initialEmployee.emergencyContact ?? '');
       setNotes(initialEmployee.notes ?? '');
@@ -79,13 +87,14 @@ export function EmployeeFormModal({
       setSalaryStartDay(String(defaultSalaryStartDay));
       setMonthlySalary('');
       setPhotoUrl('');
+      setPhotoPublicId('');
       setAddress('');
       setEmergencyContact('');
       setNotes('');
     }
   }, [defaultSalaryStartDay, initialEmployee, open]);
 
-  const handlePhotoChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handlePhotoChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
 
@@ -105,20 +114,26 @@ export function EmployeeFormModal({
     }
 
     setPhotoError(null);
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        setPhotoUrl(reader.result);
-      }
-    };
-    reader.onerror = () => {
-      setPhotoError('Could not read the selected image file. Please try another photo.');
-    };
-    reader.readAsDataURL(file);
+    setUploadingPhoto(true);
+    try {
+      const uploaded = await backendService.uploads.uploadImage(file, 'employees');
+      setPhotoUrl(uploaded.url);
+      setPhotoPublicId(uploaded.publicId);
+    } catch (err) {
+      setPhotoError(
+        err instanceof ApiError
+          ? err.message
+          : 'Could not upload photo to Cloudinary.',
+      );
+      e.target.value = '';
+    } finally {
+      setUploadingPhoto(false);
+    }
   };
 
   const handleRemovePhoto = () => {
     setPhotoUrl('');
+    setPhotoPublicId('');
     setPhotoError(null);
     if (fileInputRef.current) fileInputRef.current.value = '';
   };
@@ -164,27 +179,40 @@ export function EmployeeFormModal({
     return next;
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitting || uploadingPhoto) return;
+
     const validationErrors = validate();
     setErrors(validationErrors);
+    setSubmitError(null);
     if (Object.keys(validationErrors).length > 0) return;
 
-    onSave({
-      fullName: fullName.trim(),
-      phone: phone.trim(),
-      role: role.trim(),
-      department: department.trim() || 'Operations',
-      status,
-      joiningDate,
-      salaryStartDay: Number(salaryStartDay),
-      monthlySalary: Math.round(Number(monthlySalary)),
-      photoUrl: photoUrl || undefined,
-      address: address.trim() || undefined,
-      emergencyContact: emergencyContact.trim() || undefined,
-      notes: notes.trim() || undefined,
-    });
-    onClose();
+    setSubmitting(true);
+    try {
+      await onSave({
+        fullName: fullName.trim(),
+        phone: phone.trim(),
+        role: role.trim(),
+        department: department.trim() || 'Operations',
+        status,
+        joiningDate,
+        salaryStartDay: Number(salaryStartDay),
+        monthlySalary: Math.round(Number(monthlySalary)),
+        photoUrl: photoUrl || undefined,
+        photoPublicId: photoPublicId || undefined,
+        address: address.trim() || undefined,
+        emergencyContact: emergencyContact.trim() || undefined,
+        notes: notes.trim() || undefined,
+      });
+      onClose();
+    } catch (err) {
+      setSubmitError(
+        err instanceof ApiError ? err.message : 'Failed to save employee.',
+      );
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -200,17 +228,32 @@ export function EmployeeFormModal({
       maxWidthClass="max-w-xl"
       footer={
         <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-          <Button variant="outline" onClick={onClose}>
+          <Button variant="outline" onClick={onClose} disabled={submitting}>
             Cancel
           </Button>
-          <Button type="submit" form="employee-form">
-            {isEditing ? 'Save changes (preview)' : 'Add employee (preview)'}
+          <Button
+            type="submit"
+            form="employee-form"
+            disabled={submitting || uploadingPhoto}
+          >
+            {submitting
+              ? 'Saving...'
+              : isEditing
+                ? 'Save changes'
+                : 'Add employee'}
           </Button>
         </div>
       }
     >
       <form id="employee-form" onSubmit={handleSubmit} className="space-y-4" noValidate>
-        <PreviewModeNotice compact />
+        {submitError && (
+          <p
+            role="alert"
+            className="rounded-[12px] bg-danger-bg px-3.5 py-2.5 text-sm font-medium text-danger-text"
+          >
+            {submitError}
+          </p>
+        )}
 
         {/* Auto-generated Employee ID preview */}
         <div className="flex items-center justify-between rounded-[12px] border border-brand/20 bg-lavender px-4 py-3">
@@ -257,10 +300,17 @@ export function EmployeeFormModal({
               <Button
                 variant="lavender"
                 size="sm"
+                disabled={uploadingPhoto}
                 onClick={() => fileInputRef.current?.click()}
               >
                 <Upload className="h-3.5 w-3.5" />
-                <span>{photoUrl ? 'Change photo' : 'Upload photo'}</span>
+                <span>
+                  {uploadingPhoto
+                    ? 'Uploading...'
+                    : photoUrl
+                      ? 'Change photo'
+                      : 'Upload photo'}
+                </span>
               </Button>
               {photoUrl && (
                 <Button

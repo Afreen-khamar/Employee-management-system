@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Building2,
   DatabaseBackup,
@@ -10,27 +10,34 @@ import {
 } from 'lucide-react';
 import { appConfig } from '../config/appConfig';
 import { usePreviewStore } from '../context/PreviewStoreContext';
+import { ApiError } from '../services/apiClient';
+import { backendService } from '../services/backendService';
 import type { PaymentMethod } from '../types';
 import { generateNextEmployeeCode } from '../utils/idGenerator';
 import { triggerTextDownload } from '../utils/salaryCycle';
 import { AppLogo } from '../components/ui/AppLogo';
 import { Button } from '../components/ui/Button';
-import { PreviewModeNotice } from '../components/ui/EmptyState';
 import { Field, Input, Select, Textarea } from '../components/ui/Field';
 
 export function SettingsPage() {
   const {
     settings,
     updateSettings,
+    changePassword,
     employees,
     exportBackupSnapshot,
+    restoreBackupSnapshot,
     showToast,
   } = usePreviewStore();
 
   const [companyName, setCompanyName] = useState(settings.appDisplayName);
   const [tagline, setTagline] = useState(settings.tagline);
   const [logoUrl, setLogoUrl] = useState(settings.logoUrl);
+  const [logoPublicId, setLogoPublicId] = useState(settings.logoPublicId ?? '');
+  const [uploadingLogo, setUploadingLogo] = useState(false);
   const [logoError, setLogoError] = useState<string | null>(null);
+  const [savingSettings, setSavingSettings] = useState(false);
+  const [settingsError, setSettingsError] = useState<string | null>(null);
   const [companyAddress, setCompanyAddress] = useState(settings.companyAddress);
   const [companyPhone, setCompanyPhone] = useState(settings.companyPhone);
   const [ownerDisplayName, setOwnerDisplayName] = useState(
@@ -48,6 +55,23 @@ export function SettingsPage() {
 
   const logoInputRef = useRef<HTMLInputElement>(null);
 
+  // Sync local form state whenever settings load or update from MongoDB
+  useEffect(() => {
+    setCompanyName(settings.appDisplayName);
+    setTagline(settings.tagline);
+    setLogoUrl(settings.logoUrl);
+    setLogoPublicId(settings.logoPublicId ?? '');
+    setCompanyAddress(settings.companyAddress);
+    setCompanyPhone(settings.companyPhone);
+    setOwnerDisplayName(settings.ownerDisplayName);
+    setOwnerEmail(settings.ownerEmail);
+    setEmpPrefix(settings.employeeIdPrefix);
+    setEmpPadding(String(settings.employeeIdPadding));
+    setDefaultCheckIn(settings.defaultCheckIn);
+    setDefaultCheckOut(settings.defaultCheckOut);
+    setDefaultPaymentMethod(settings.defaultPaymentMethod);
+  }, [settings]);
+
   // Password change preview
   const [currentPw, setCurrentPw] = useState('');
   const [newPw, setNewPw] = useState('');
@@ -56,7 +80,10 @@ export function SettingsPage() {
     type: 'error' | 'info';
     text: string;
   } | null>(null);
+  const [updatingPw, setUpdatingPw] = useState(false);
   const [backupFileNote, setBackupFileNote] = useState<string | null>(null);
+  const [pendingRestoreBackup, setPendingRestoreBackup] = useState<unknown>(null);
+  const [restoring, setRestoring] = useState(false);
 
   const nextIdPreview = generateNextEmployeeCode(
     employees,
@@ -64,7 +91,7 @@ export function SettingsPage() {
     Number(empPadding) || 4,
   );
 
-  const handleLogoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     if (
@@ -81,34 +108,81 @@ export function SettingsPage() {
       return;
     }
     setLogoError(null);
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') setLogoUrl(reader.result);
-    };
-    reader.readAsDataURL(file);
+    setUploadingLogo(true);
+    try {
+      const uploaded = await backendService.uploads.uploadImage(file, 'branding');
+      setLogoUrl(uploaded.url);
+      setLogoPublicId(uploaded.publicId);
+      // Persist immediately to MongoDB Settings document & global app state
+      await updateSettings({
+        logoUrl: uploaded.url,
+        logoPublicId: uploaded.publicId,
+      });
+    } catch (err) {
+      setLogoError(
+        err instanceof ApiError
+          ? err.message
+          : 'Could not upload logo to Cloudinary.',
+      );
+      e.target.value = '';
+    } finally {
+      setUploadingLogo(false);
+    }
   };
 
-  const handleSaveSettings = (e: React.FormEvent) => {
+  const handleResetLogo = async () => {
+    if (uploadingLogo) return;
+    setLogoError(null);
+    setUploadingLogo(true);
+    try {
+      await updateSettings({
+        logoUrl: appConfig.logoPath,
+        logoPublicId: null,
+      });
+      setLogoUrl(appConfig.logoPath);
+      setLogoPublicId('');
+      if (logoInputRef.current) logoInputRef.current.value = '';
+    } catch (err) {
+      setLogoError(
+        err instanceof ApiError ? err.message : 'Could not remove custom logo.',
+      );
+    } finally {
+      setUploadingLogo(false);
+    }
+  };
+
+  const handleSaveSettings = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (savingSettings || uploadingLogo) return;
     const safePadding = Math.min(8, Math.max(2, Number(empPadding) || 4));
-    updateSettings({
-      appDisplayName: companyName.trim() || appConfig.appName,
-      tagline: tagline.trim() || appConfig.tagline,
-      logoUrl: logoUrl || appConfig.logoPath,
-      companyAddress: companyAddress.trim() || appConfig.companyAddress,
-      companyPhone: companyPhone.trim() || appConfig.companyPhone,
-      ownerDisplayName: ownerDisplayName.trim() || appConfig.ownerDisplayName,
-      ownerEmail: ownerEmail.trim() || appConfig.ownerEmailPlaceholder,
-      employeeIdPrefix: (empPrefix.trim() || 'EMP').toUpperCase(),
-      employeeIdPadding: safePadding,
-      defaultCheckIn,
-      defaultCheckOut,
-      defaultPaymentMethod,
-    });
+    setSavingSettings(true);
+    setSettingsError(null);
+    try {
+      await updateSettings({
+        appDisplayName: companyName.trim() || appConfig.appName,
+        tagline: tagline.trim() || appConfig.tagline,
+        companyAddress: companyAddress.trim() || appConfig.companyAddress,
+        companyPhone: companyPhone.trim() || appConfig.companyPhone,
+        ownerDisplayName: ownerDisplayName.trim() || appConfig.ownerDisplayName,
+        ownerEmail: ownerEmail.trim() || appConfig.ownerEmailPlaceholder,
+        employeeIdPrefix: (empPrefix.trim() || 'EMP').toUpperCase(),
+        employeeIdPadding: safePadding,
+        defaultCheckIn,
+        defaultCheckOut,
+        defaultPaymentMethod,
+      });
+    } catch (err) {
+      setSettingsError(
+        err instanceof Error ? err.message : 'Failed to save settings.',
+      );
+    } finally {
+      setSavingSettings(false);
+    }
   };
 
-  const handlePasswordSubmit = (e: React.FormEvent) => {
+  const handlePasswordSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (updatingPw) return;
     if (!currentPw || !newPw || !confirmPw) {
       setPwMessage({ type: 'error', text: 'Please fill in all password fields.' });
       return;
@@ -127,24 +201,39 @@ export function SettingsPage() {
       });
       return;
     }
-    setPwMessage({
-      type: 'info',
-      text: 'Frontend preview: password hashing and storage will run on Node.js + Express + SQLite.',
-    });
-    setCurrentPw('');
-    setNewPw('');
-    setConfirmPw('');
+    setUpdatingPw(true);
+    setPwMessage(null);
+    try {
+      const msg = await changePassword(currentPw, newPw);
+      setPwMessage({ type: 'info', text: msg });
+      setCurrentPw('');
+      setNewPw('');
+      setConfirmPw('');
+    } catch (err) {
+      setPwMessage({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Failed to update password.',
+      });
+    } finally {
+      setUpdatingPw(false);
+    }
   };
 
-  const handleExportBackup = () => {
-    const json = exportBackupSnapshot();
-    const dateStamp = new Date().toISOString().slice(0, 10);
-    triggerTextDownload(
-      `wellbeing-backup-preview-${dateStamp}.json`,
-      json,
-      'application/json',
-    );
-    showToast('Exported preview backup JSON snapshot');
+  const handleExportBackup = async () => {
+    try {
+      const json = await exportBackupSnapshot();
+      const dateStamp = new Date().toISOString().slice(0, 10);
+      triggerTextDownload(
+        `wellbeing-backup-${dateStamp}.json`,
+        json,
+        'application/json',
+      );
+      showToast('Exported database backup JSON');
+    } catch (err) {
+      setBackupFileNote(
+        err instanceof Error ? err.message : 'Failed to export backup.',
+      );
+    }
   };
 
   const handleValidateBackupFile = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -154,19 +243,40 @@ export function SettingsPage() {
     reader.onload = () => {
       try {
         const parsed = JSON.parse(String(reader.result));
-        if (!Array.isArray(parsed.employees)) {
-          setBackupFileNote('Invalid snapshot format: missing employees list.');
+        if (parsed?.schemaVersion !== 1 || !parsed?.data || !Array.isArray(parsed.data.employees)) {
+          setPendingRestoreBackup(null);
+          setBackupFileNote('Invalid backup file format (expected schemaVersion 1).');
           return;
         }
+        setPendingRestoreBackup(parsed);
         setBackupFileNote(
-          `Valid snapshot (${parsed.employees.length} employees, ${parsed.clients?.length ?? 0} clients). Full restore will connect to SQLite later.`,
+          `Valid backup (${parsed.data.employees.length} employees, ${parsed.data.clients?.length ?? 0} clients). Click "Confirm Restore" below to restore.`,
         );
       } catch {
+        setPendingRestoreBackup(null);
         setBackupFileNote('Could not parse JSON file.');
       }
     };
     reader.readAsText(file);
     e.target.value = '';
+  };
+
+  const handleConfirmRestore = async () => {
+    if (!pendingRestoreBackup || restoring) return;
+    setRestoring(true);
+    try {
+      const counts = await restoreBackupSnapshot(pendingRestoreBackup);
+      setPendingRestoreBackup(null);
+      setBackupFileNote(
+        `Restored ${counts.employees ?? 0} employees and ${counts.clients ?? 0} clients.`,
+      );
+    } catch (err) {
+      setBackupFileNote(
+        err instanceof Error ? err.message : 'Backup restore failed.',
+      );
+    } finally {
+      setRestoring(false);
+    }
   };
 
   return (
@@ -181,7 +291,14 @@ export function SettingsPage() {
         </p>
       </div>
 
-      <PreviewModeNotice />
+      {settingsError && (
+        <p
+          role="alert"
+          className="rounded-[12px] bg-danger-bg px-3.5 py-2.5 text-sm font-medium text-danger-text"
+        >
+          {settingsError}
+        </p>
+      )}
 
       <form onSubmit={handleSaveSettings} className="space-y-5">
         {/* Company Profile & Logo */}
@@ -226,22 +343,23 @@ export function SettingsPage() {
               <Button
                 variant="lavender"
                 size="sm"
+                disabled={uploadingLogo}
                 onClick={() => logoInputRef.current?.click()}
               >
                 <Upload className="h-3.5 w-3.5" />
-                <span>Upload logo</span>
+                <span>{uploadingLogo ? 'Saving...' : 'Upload logo'}</span>
               </Button>
-              {logoUrl !== appConfig.logoPath && (
+              {(logoUrl !== appConfig.logoPath || Boolean(logoPublicId)) && (
                 <Button
                   variant="outline"
                   size="sm"
+                  disabled={uploadingLogo}
                   onClick={() => {
-                    setLogoUrl(appConfig.logoPath);
-                    setLogoError(null);
+                    void handleResetLogo();
                   }}
                 >
                   <RotateCcw className="h-3.5 w-3.5" />
-                  <span>Reset official logo</span>
+                  <span>Remove custom logo</span>
                 </Button>
               )}
             </div>
@@ -377,8 +495,12 @@ export function SettingsPage() {
           </div>
 
           <div className="flex justify-end border-t border-border pt-4">
-            <Button type="submit" size="lg">
-              Save settings (preview)
+            <Button
+              type="submit"
+              size="lg"
+              disabled={savingSettings || uploadingLogo}
+            >
+              {savingSettings ? 'Saving...' : 'Save settings'}
             </Button>
           </div>
         </section>
@@ -439,8 +561,13 @@ export function SettingsPage() {
             />
           </Field>
 
-          <Button type="submit" variant="lavender" fullWidth>
-            Update password (preview)
+          <Button
+            type="submit"
+            variant="lavender"
+            fullWidth
+            disabled={updatingPw}
+          >
+            {updatingPw ? 'Updating...' : 'Update password'}
           </Button>
         </form>
 
@@ -451,27 +578,27 @@ export function SettingsPage() {
               <DatabaseBackup className="h-5 w-5" />
             </span>
             <div>
-              <h2 className="text-base font-bold text-ink">Local backup snapshot</h2>
+              <h2 className="text-base font-bold text-ink">Database backup &amp; restore</h2>
               <p className="text-xs text-ink-secondary">
-                Preview JSON export &amp; file validation
+                Export MongoDB snapshot or restore from a JSON backup
               </p>
             </div>
           </div>
 
           <p className="text-sm text-ink-secondary">
-            Real SQLite database backup and restore will be enabled once the
-            Node.js + Express backend is developed.
+            Exports all employees, clients, assignments, attendance, advances,
+            payroll, salary payments, counters, and settings.
           </p>
 
           <div className="space-y-2.5">
             <Button onClick={handleExportBackup} fullWidth>
               <Download className="h-4 w-4" />
-              <span>Export JSON snapshot</span>
+              <span>Export database backup (.json)</span>
             </Button>
 
             <label className="flex h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-[12px] border border-border bg-white text-sm font-semibold text-brand transition-colors hover:border-border-strong hover:bg-surface-subtle">
               <Upload className="h-4 w-4" />
-              <span>Validate backup file (.json)</span>
+              <span>Select backup file (.json)</span>
               <input
                 type="file"
                 accept=".json,application/json"
@@ -479,6 +606,17 @@ export function SettingsPage() {
                 className="sr-only"
               />
             </label>
+
+            {pendingRestoreBackup !== null && (
+              <Button
+                variant="danger"
+                fullWidth
+                disabled={restoring}
+                onClick={handleConfirmRestore}
+              >
+                {restoring ? 'Restoring...' : 'Confirm Restore (Overwrites Current Data)'}
+              </Button>
+            )}
           </div>
 
           {backupFileNote && (

@@ -202,7 +202,9 @@ export function ClientsPage() {
         open={addOpen}
         onClose={() => setAddOpen(false)}
         clientCode={nextClientCode}
-        onSave={(input) => addClient(input)}
+        onSave={async (input) => {
+          await addClient(input);
+        }}
       />
     </div>
   );

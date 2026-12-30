@@ -1,5 +1,5 @@
 import React from 'react';
-import { Info } from 'lucide-react';
+import { Info, Loader2 } from 'lucide-react';
 
 interface EmptyStateProps {
   icon?: React.ReactNode;
@@ -21,19 +21,16 @@ export function EmptyState({ icon, title, description, action }: EmptyStateProps
   );
 }
 
-export function PreviewModeNotice({ compact = false }: { compact?: boolean }) {
+export function LoadingState({ label = 'Loading...' }: { label?: string }) {
   return (
-    <div
-      className={`no-print flex items-start gap-2 rounded-[12px] border border-border bg-lavender-muted text-ink-secondary ${
-        compact ? 'px-3 py-2 text-xs' : 'px-3.5 py-2.5 text-xs'
-      }`}
-    >
-      <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-brand" aria-hidden="true" />
-      <span>
-        <strong className="font-semibold text-ink">UI Preview Mode:</strong>{' '}
-        Changes update this session in memory only. Real employee and payroll
-        data will be saved once Node.js, Express, and SQLite are connected.
-      </span>
+    <div className="flex flex-col items-center justify-center gap-3 py-16 text-center">
+      <Loader2 className="h-7 w-7 animate-spin text-brand" />
+      <p className="text-sm font-medium text-ink-secondary">{label}</p>
     </div>
   );
+}
+
+/** Kept for backward compatibility across modals; renders nothing in live API mode. */
+export function PreviewModeNotice(_props: { compact?: boolean }) {
+  return null;
 }

@@ -53,6 +53,8 @@ export function EmployeesPage() {
   const [formOpen, setFormOpen] = useState(false);
   const [editingEmployee, setEditingEmployee] = useState<Employee | null>(null);
   const [deletingEmployee, setDeletingEmployee] = useState<Employee | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
   useEffect(() => {
     if (searchParams.get('action') === 'add') {
@@ -295,11 +297,11 @@ export function EmployeesPage() {
           editingEmployee ? editingEmployee.employeeCode : nextEmployeeCode
         }
         initialEmployee={editingEmployee}
-        onSave={(input) => {
+        onSave={async (input) => {
           if (editingEmployee) {
-            updateEmployee(editingEmployee.id, input);
+            await updateEmployee(editingEmployee.id, input);
           } else {
-            addEmployee(input);
+            await addEmployee(input);
           }
         }}
       />
@@ -307,37 +309,66 @@ export function EmployeesPage() {
       {/* Delete Confirmation Modal */}
       <Modal
         open={Boolean(deletingEmployee)}
-        onClose={() => setDeletingEmployee(null)}
+        onClose={() => {
+          setDeletingEmployee(null);
+          setDeleteError(null);
+        }}
         title="Delete employee?"
-        subtitle="Confirm removal from the current UI preview session."
+        subtitle="Only employees without historical records can be deleted."
         maxWidthClass="max-w-md"
       >
         {deletingEmployee && (
           <div className="space-y-4">
+            {deleteError && (
+              <p
+                role="alert"
+                className="rounded-[12px] bg-danger-bg px-3.5 py-2.5 text-sm font-medium text-danger-text"
+              >
+                {deleteError}
+              </p>
+            )}
             <p className="text-sm text-ink-secondary">
               Remove{' '}
               <strong className="font-semibold text-ink">
                 {deletingEmployee.fullName} ({deletingEmployee.employeeCode})
-              </strong>{' '}
-              from the preview list? No real database records are affected while
-              running in preview mode.
+              </strong>
+              ? Employees with assignment, attendance, advance, or payroll
+              history are protected and should be marked Inactive or Left.
             </p>
             <div className="flex justify-end gap-2">
               <Button
                 variant="outline"
-                onClick={() => setDeletingEmployee(null)}
+                disabled={deleting}
+                onClick={() => {
+                  setDeletingEmployee(null);
+                  setDeleteError(null);
+                }}
               >
                 Cancel
               </Button>
               <Button
                 variant="danger"
-                onClick={() => {
-                  deleteEmployee(deletingEmployee.id);
-                  setDeletingEmployee(null);
+                disabled={deleting}
+                onClick={async () => {
+                  if (deleting) return;
+                  setDeleting(true);
+                  setDeleteError(null);
+                  try {
+                    await deleteEmployee(deletingEmployee.id);
+                    setDeletingEmployee(null);
+                  } catch (err) {
+                    setDeleteError(
+                      err instanceof Error
+                        ? err.message
+                        : 'Could not delete employee.',
+                    );
+                  } finally {
+                    setDeleting(false);
+                  }
                 }}
               >
                 <Trash2 className="h-4 w-4" />
-                <span>Delete (preview)</span>
+                <span>{deleting ? 'Deleting...' : 'Delete'}</span>
               </Button>
             </div>
           </div>

@@ -42,6 +42,8 @@ export function EmployeeDetailPage() {
 
   const [editOpen, setEditOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
   const employee = id ? getEmployeeById(id) : undefined;
 
@@ -308,35 +310,69 @@ export function EmployeeDetailPage() {
         onClose={() => setEditOpen(false)}
         employeeCode={employee.employeeCode}
         initialEmployee={employee}
-        onSave={(input) => updateEmployee(employee.id, input)}
+        onSave={async (input) => {
+          await updateEmployee(employee.id, input);
+        }}
       />
 
       <Modal
         open={deleteOpen}
-        onClose={() => setDeleteOpen(false)}
+        onClose={() => {
+          setDeleteOpen(false);
+          setDeleteError(null);
+        }}
         title="Delete employee?"
         maxWidthClass="max-w-md"
       >
         <div className="space-y-4">
+          {deleteError && (
+            <p
+              role="alert"
+              className="rounded-[12px] bg-danger-bg px-3.5 py-2.5 text-sm font-medium text-danger-text"
+            >
+              {deleteError}
+            </p>
+          )}
           <p className="text-sm text-ink-secondary">
             Remove{' '}
             <strong className="font-semibold text-ink">
               {employee.fullName} ({employee.employeeCode})
-            </strong>{' '}
-            from the preview list?
+            </strong>
+            ? Employees with historical records cannot be deleted.
           </p>
           <div className="flex justify-end gap-2">
-            <Button variant="outline" onClick={() => setDeleteOpen(false)}>
+            <Button
+              variant="outline"
+              disabled={deleting}
+              onClick={() => {
+                setDeleteOpen(false);
+                setDeleteError(null);
+              }}
+            >
               Cancel
             </Button>
             <Button
               variant="danger"
-              onClick={() => {
-                deleteEmployee(employee.id);
-                navigate('/employees');
+              disabled={deleting}
+              onClick={async () => {
+                if (deleting) return;
+                setDeleting(true);
+                setDeleteError(null);
+                try {
+                  await deleteEmployee(employee.id);
+                  navigate('/employees');
+                } catch (err) {
+                  setDeleteError(
+                    err instanceof Error
+                      ? err.message
+                      : 'Could not delete employee.',
+                  );
+                } finally {
+                  setDeleting(false);
+                }
               }}
             >
-              Delete
+              {deleting ? 'Deleting...' : 'Delete'}
             </Button>
           </div>
         </div>
